@@ -38,7 +38,7 @@ Operation manual for **mapping an unfamiliar codebase like a new hire would** �
 
 - **Fixing what the map surfaces.** The map ends at the map. The user files separate tickets, refactors, or proposals for any bug or smell found.
 - **Architecture proposals.** "The codebase should be restructured to X" is not in scope — this manual describes what is, not what should be. If a redesign is warranted, route to the `adr` skill.
-- **Deep audits of any one module.** The map is breadth-first by design. If a specific module needs depth, run a second pass on that module with the same manual — or route to the `code-review` skill for that module's recent diffs.
+- **Deep audits of any one module.** The map is breadth-first by design. If a specific module needs depth, route to the `codebase-audit` skill scoped to that module, or to the `code-review` skill for its recent diffs.
 - **Codebases the agent cannot read.** A pasted file tree with no file contents and no repo access caps the map at "what filenames imply." Surface the cap, do the best inferred version, and label it heavily.
 
 ## Workflow
