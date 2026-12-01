@@ -82,7 +82,7 @@ Run these steps on the **first** invocation, and again when the user says `re-au
 
 ## Reproducing a finding
 
-Only on `reproduce <finding>`, after the report. This is the one place the skill runs the target's code or writes a file.
+Only on `reproduce <finding>`, after the report. This is the one place the skill runs the target's code or writes a file. It applies to correctness findings; a scaling finding stays `predicted` and goes to the `performance` skill, which measures.
 
 Run it only when all of these hold: the user develops this code, its dependencies are already installed, and its test command runs locally with no network, credentials, or shared service. If neither the conversation nor `git log` shows that the user develops this code, ask once; without a yes, treat the target as received.
 
