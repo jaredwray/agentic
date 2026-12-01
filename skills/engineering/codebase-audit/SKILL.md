@@ -1,6 +1,6 @@
 ---
 name: codebase-audit
-description: Adversarial audit of a whole codebase, or one named subsystem, for the defects already in it — correctness failures, scaling cliffs, and structural flaws — found by listing the invariants the code relies on and tracing every path that can break them. Each finding cites file and line with a concrete trigger, how it was established (reproduced, traced, or predicted), its blast radius, and the smallest safe fix. The report states which parts were audited and which were not, and ends with a ranked fix order. Use when asked to audit a codebase, audit a module or service, find what is wrong with this repo, find the worst bugs, run a deep-dive technical audit or health check, or assess tech debt before a launch or a handover. Not for a diff or PR (the code-review skill) and not for a security audit (the security-audit skill). Read-only; it does not fix.
+description: Adversarial audit of a whole codebase, or one named subsystem, for the defects already in it — correctness failures, scaling cliffs, and structural flaws — found by listing the invariants the code relies on and tracing every path that can break them. Each finding cites file and line with a concrete trigger, how it was established (traced, predicted, or reproduced on request), its blast radius, and the smallest safe fix. The report states which parts were audited and which were not, and ends with a ranked fix order. Use when asked to audit a codebase, audit a module or service, find what is wrong with this repo, find the worst bugs, run a deep-dive technical audit or health check, or assess tech debt before a launch or a handover. Not for a diff or PR (the code-review skill) and not for a security audit (the security-audit skill). Read-only; it does not fix.
 user-invocable: true
 ---
 
@@ -12,7 +12,7 @@ Operation manual for an **adversarial audit of the code that is already there** 
 >
 > **Persona.** Act as **the engineer who will write the postmortem** — on call for this system, reading it the week before the incident instead of the week after. A finding is a sentence that could open an incident report: what breaks, on what input, for whom. An observation with no failure attached is not a finding.
 >
-> **One audit per invocation, and no fixes.** Drive the audit to a complete report, then stop. Fixing what it finds is a separate request. Reproduction in Step 7 is the only step that runs target code or writes a file.
+> **One audit per invocation, and no fixes.** Drive the audit to a complete report, then stop. Fixing what it finds is a separate request. The audit reads: it runs none of the target's code and writes no file. A finding is reproduced only when the user asks for it after the report, under the rules in Step 12.
 >
 > **Coverage is stated, never implied.** The report says which units were audited and which were not. An unread area is `not audited`; it is never described as clean.
 >
@@ -43,9 +43,9 @@ Operation manual for an **adversarial audit of the code that is already there** 
 
 ## Workflow
 
-Run these steps on the **first** invocation, and again when the user says `re-audit` or `audit <path>`. On `continue`, take the `not audited` units from the last report in the thread as the target and start at Step 4.
+Run these steps on the **first** invocation, and again when the user says `re-audit` or `audit <path>`. On `reproduce <finding>`, follow Step 12. On `continue`, take the `not audited` units from the last report in the thread as the target and start at Step 4.
 
-1. **Fix the target.** The whole repository, unless the user named a path, package, or service. Record the target, the commit (`git rev-parse --short HEAD`), whether the tree is clean (`git status --short`), whether the user develops this code or received it (Step 7 runs target code only for the first), and whether a subagent tool is available — Steps 3 and 9 use one. If you can see only pasted fragments, audit those and list everything else as `not audited`.
+1. **Fix the target.** The whole repository, unless the user named a path, package, or service. Record the target, the commit (`git rev-parse --short HEAD`), whether the tree is clean (`git status --short`), and whether a subagent tool is available — Steps 3 and 9 use one. If you can see only pasted fragments, audit those and list everything else as `not audited`.
 
 2. **Model the system as implemented.** Read the code for: entry points (HTTP and RPC handlers, workers, queue consumers, webhooks, scheduled jobs, CLI commands); the owner of each piece of mutable state; where the persistence and cache boundaries sit; which flows run in the background; and every external dependency the code calls. Where the documentation and the code disagree, the code wins and the disagreement goes in the report. If a `codebase-archaeology` map is already in the thread, start from it.
 
@@ -66,23 +66,23 @@ Run these steps on the **first** invocation, and again when the user says `re-au
    **Do not judge importance during Steps 5 and 6.** A candidate that looks minor still gets written down; Step 7 decides what survives.
 
 7. **Establish each candidate.** Read every applicable place in [§ 4 Falsifiers](./reference.md#4-falsifiers) that could make the claim false. Then give the candidate exactly one state:
-   - **Confirmed** — nothing read prevents the trigger. Label the evidence: `reproduced` (a test or script ran and failed as claimed), `traced` (the full path from entry point to failure is cited hop by hop), or `predicted` (the code path is traced but the breaking point is an estimate — every scaling finding that was not measured).
+   - **Confirmed** — nothing read prevents the trigger. Label the evidence: `traced` (the full path from entry point to failure is cited hop by hop) or `predicted` (the code path is traced but the breaking point is an estimate — every scaling finding that was not measured).
    - **Unverified** — the fact that decides it is outside the code you can read. Name that fact and where it lives.
    - **Dropped** — something read prevents it. Keep a one-line reason.
 
-   Reproduce only when the user develops this code and it is cheap: its dependencies are already installed, and its test command runs locally with no network, credentials, or shared service. Write the failing test or script as a temporary file, run it, quote the command and the failing line in the finding, then delete the file so `git status --short` matches Step 1.
-
-   Run nothing from a target the user received rather than wrote — a vendor drop, an acquisition, a third-party dependency, an unfamiliar clone. Its tests, build scripts, and install hooks are code its author controls, and running them hands that author the agent's files, credentials, and network. When it is unclear which kind of target this is, treat it as received. Never install dependencies to make a reproduction possible, and never run against a deployed service or a shared database. A finding that cannot be reproduced under these rules stays `traced`.
-
 8. **Assign severity.** Only confirmed findings get one, by consequence, per [§ 5 Severity](./reference.md#5-severity).
 
-9. **Refute the serious ones.** For each Critical and High finding, give a fresh subagent only the claim, the location, and the trigger — not the reasoning that led there — and ask it to find what makes the claim false. If it finds enforcement, the finding becomes dropped; if it finds the deciding fact is outside the code, unverified. Without a subagent tool, skip this step and record `Refutation: not run` in the report header.
+9. **Refute the serious ones.** For each Critical and High finding, give a fresh read-only subagent only the claim, the location, and the trigger — not the reasoning that led there — and ask it to find what makes the claim false. If it finds enforcement, the finding becomes dropped; if it finds the deciding fact is outside the code, unverified. Without a subagent tool, skip this step and record `Refutation: not run` in the report header.
 
 10. **Order the fixes.** Rank every confirmed finding by the risk it removes against the effort it takes. For each, state whether it is a patch (hours) or structural (days to weeks), the hazard in making the change (a migration, a data backfill, API consumers, deploy ordering), and the skill that takes it next: `debug` when the cause needs isolating, `performance` when the cliff needs measuring, `refactor` for a structural change in deployed code, `adr` when the fix is a design decision with real options, `test` when the behavior needs pinning first.
 
 11. **Render the report.** Format per [§ 1 Output format](./reference.md#1-output-format). Post it in chat.
 
-12. **Stop.** The report is the deliverable. The user may ask for a finding expanded, the dropped list, or the next units with `continue`.
+12. **Stop.** The report is the deliverable. The user may ask for a finding expanded, the dropped list, the next units with `continue`, or a finding reproduced with `reproduce <finding>`.
+
+    Run target code only on `reproduce`, and only when all of these hold: the user develops this code, its dependencies are already installed, and its test command runs locally with no network, credentials, or shared service. Write the failing test or script as a temporary file, run it, and report the command and the failing line. Relabel the finding `reproduced`, or drop it if the test passes. Then delete the file so `git status --short` matches Step 1.
+
+    Do not run a target the user received rather than wrote — a vendor drop, an acquisition, a third-party dependency, an unfamiliar clone. Its tests, build scripts, and install hooks are code its author controls, and running them hands that author the agent's files, credentials, and network; say so, and that reproducing it belongs in a sandbox. When it is unclear which kind of target this is, treat it as received. Never install dependencies to make a reproduction possible, and never run against a deployed service or a shared database.
 
 ---
 

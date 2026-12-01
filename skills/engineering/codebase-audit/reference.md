@@ -43,7 +43,7 @@ Render the report as a single chat message in this shape.
 - **Breaks:** I1
 - **Root cause:** <one sentence>
 - **Trigger:** 1. <step> 2. <step> 3. <step>
-- **Evidence:** reproduced — `pnpm vitest run tmp-payout.test.ts` fails with `expected 1 submission, got 2`
+- **Evidence:** traced — `src/handlers/payout.ts:18` → `src/services/payout.ts:55` → `:71` (timeout thrown after the rail accepted) → `src/jobs/retry.ts:40` resubmits
 - **Blast radius:** <what breaks, who is affected, silent or loud, recoverable or not>
 - **Smallest safe fix:** <one sentence, with its constraint or tradeoff>
 
@@ -78,6 +78,7 @@ Rules for the rendered report:
 - **The Invariants table lists only invariants that are not enforced at a single point.** The enforced ones are a count.
 - **Critical, High, and Medium findings use the full shape; Low findings are one line each.** Each field is one sentence. The trigger is at most five steps.
 - **Every finding cites `path:line` and has a trigger.** Without both it is not a finding.
+- **Evidence is `traced` or `predicted`.** `reproduced` appears only on a finding the user asked to have reproduced, and it quotes the command and the failing line.
 - **A scaling finding says `predicted` unless it was measured**, and gives the arithmetic and the size at which it breaks: "one query per row; 10,000 rows is 10,000 round trips, about 30 s at 3 ms each."
 - **Findings are ordered by severity, then by blast radius.**
 - **Uncertainty lives in the Unverified section, not in adverbs.** A confirmed finding is stated flatly; one that cannot be stated flatly is unverified.
