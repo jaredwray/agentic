@@ -11,7 +11,7 @@ Render the report as a single chat message in this shape.
 
 **Commit:** <sha>, <clean | dirty> · **Access:** <full repo | fragments>
 **Coverage:** <a> of <n> units audited
-**Refutation:** <run on <k> findings | not run — no subagent tool>
+**Refutation:** <run on <k> findings | none qualified | not run — no subagent tool>
 **Headline:** <one sentence — the single most dangerous thing found>
 
 ## System as implemented
@@ -40,7 +40,7 @@ Render the report as a single chat message in this shape.
 
 ### [Critical] Payout submitted twice when the rail call times out
 - **Location:** `src/services/payout.ts:55-88` (called from `src/handlers/payout.ts:18`, `src/jobs/retry.ts:40`)
-- **Breaks:** I1
+- **Source:** I1
 - **Root cause:** <one sentence>
 - **Trigger:** 1. <step> 2. <step> 3. <step>
 - **Evidence:** traced — `src/handlers/payout.ts:18` → `src/services/payout.ts:55` → `:71` (timeout thrown after the rail accepted) → `src/jobs/retry.ts:40` resubmits
@@ -52,7 +52,7 @@ Render the report as a single chat message in this shape.
 ### [Medium] ...
 
 ## Low
-- `path/to/file.ts:201` — <claim>. **Fix:** <fix>.
+- `path/to/file.ts:201` — <claim, with its trigger> (traced). **Fix:** <fix>.
 
 ## Unverified
 - `path/to/file.ts:77` — <claim>. **Decided by:** <the fact>, in <where it lives>.
@@ -63,6 +63,9 @@ Render the report as a single chat message in this shape.
 ## Fix order
 1. <finding title> — patch (hours). Hazard: <hazard or "none">. Next: `debug`.
 2. <finding title> — structural (days to weeks). Hazard: <hazard>. Next: `refactor`.
+3. <finding title> — patch (hours). Hazard: none. Next: none, apply directly.
+
+Then the Lows, in the order listed.
 
 ## Sweep summary
 - **Candidates:** <n> recorded → <c> confirmed, <u> unverified, <d> dropped.
@@ -77,13 +80,14 @@ Rules for the rendered report:
 - **One row per unit in Coverage.** Every unit from Step 3 appears, audited or not.
 - **The Invariants table lists only invariants that are not enforced at a single point.** The enforced ones are a count.
 - **Critical, High, and Medium findings use the full shape; Low findings are one line each.** Each field is one sentence. The trigger is at most five steps.
-- **Every finding cites `path:line` and has a trigger.** Without both it is not a finding.
+- **Every finding cites `path:line` and has a trigger.** Without both it is not a finding. A Low finding states its trigger inside the claim.
+- **Source is the invariant's number**, or the failure class when no listed invariant is broken.
 - **Evidence is `traced` or `predicted`.** `reproduced` appears only on a finding the user asked to have reproduced, and it quotes the command and the failing line.
-- **A scaling finding says `predicted` unless it was measured**, and gives the arithmetic and the size at which it breaks: "one query per row; 10,000 rows is 10,000 round trips, about 30 s at 3 ms each."
+- **A scaling finding is always `predicted`**, and gives the arithmetic, the size at which it breaks, and any outside limit that size was computed against: "one query per row; 10,000 rows is 10,000 round trips, about 30 s at 3 ms each."
 - **Findings are ordered by severity, then by blast radius.**
 - **Uncertainty lives in the Unverified section, not in adverbs.** A confirmed finding is stated flatly; one that cannot be stated flatly is unverified.
-- **Fix order ranks every confirmed finding**, one line each.
-- **An empty section stays, with "none".** A category that was swept and produced nothing says so in the sweep summary.
+- **Fix order ranks every Critical, High, and Medium finding**, one line each, then names the Lows as a group.
+- **An empty section stays, with "none".** A group (correctness, scaling, structure) that was swept and produced nothing says so in the sweep summary.
 - **Dropped candidates are a count.** List them only when the user asks.
 - **No praise, and no description of what the code does** beyond the System section.
 
@@ -107,7 +111,7 @@ Where unenforced invariants show themselves: comments containing "assumes", "sho
 
 ## 3. Failure classes
 
-Walk every class across every audited unit. A match is a candidate only once it has a trigger.
+Walk every class across every audited unit. A match is a candidate only once it has a trigger. The trigger may be a change someone will make to the code or its content; say so in the trigger, and [§ 5](#5-severity) caps its severity.
 
 **Correctness**
 
@@ -132,7 +136,7 @@ Walk every class across every audited unit. A match is a candidate only once it 
 - **Uncontrolled calls out** — no timeout, no concurrency limit, no backpressure; a retry with no backoff or cap; a fan-out per request.
 - **Single-instance assumptions** — in-memory state, local disk, or an in-process scheduler that double-fires at two instances.
 
-**Structure** — the trigger is the concrete change or dependency failure that exposes the flaw ("adding a currency means editing these seven files"), never a judgement of taste. Name the flaw in the `codebase-design` vocabulary.
+**Structure** — the trigger is the concrete change or dependency failure that exposes the flaw ("adding a currency means editing these seven files"), never a judgement of taste. Load the `codebase-design` skill and name the flaw with its terms.
 
 - **Two sources of truth** for one fact.
 - **One requirement, many files** — a change that needs synchronized edits across unrelated modules. Cite the commits where they changed together (`git log --name-only`).
@@ -147,7 +151,7 @@ Walk every class across every audited unit. A match is a candidate only once it 
 A candidate is confirmed only after every applicable place below has been read and none of them prevents the trigger.
 
 - **Every caller** — one of them may already validate, normalize, or hold the lock.
-- **Middleware, decorators, interceptors, and framework defaults** — body-size limits, a transaction per request, automatic retries, built-in escaping.
+- **Middleware, decorators, interceptors, and framework defaults** — body-size limits, a transaction per request, automatic retries, built-in escaping. When a dependency's default decides the candidate, read the installed source and cite its lines.
 - **Schema and database constraints** — unique indexes, foreign keys, check constraints, `NOT NULL`, and the migrations that created them.
 - **Types** — whether the type makes the bad state unrepresentable, or only looks as if it does.
 - **Transactions and locks around the call site** — often in the caller, not the callee.
@@ -155,15 +159,17 @@ A candidate is confirmed only after every applicable place below has been read a
 - **Reachability** — the path is wired to an entry point and not dead, and any feature flag guarding it can be on.
 - **Tests that pin the behavior** — a test asserting the behavior shows it is intended; the candidate is then a design disagreement, not a defect, and is dropped unless it breaks a stated invariant.
 
-When the control that would decide a candidate lives outside the repository — gateway rules, infrastructure settings, a managed service's configuration, the shape of production data — the candidate is unverified.
+When the control that would decide a candidate is not on disk — gateway rules, infrastructure settings, a managed service's configuration, the shape of production data — the candidate is unverified.
 
 ## 5. Severity
 
 Assign by consequence. Only confirmed findings get a severity.
 
 - **Critical** — on a main flow under ordinary operation, with no unusual timing or load: durable data is lost or corrupted, a wrong result is returned as if correct, or the service goes down.
-- **High** — the same consequences, behind a condition that is realistic and will occur: two concurrent requests, a retry after a timeout, a dependency failing mid-operation, roughly ten times today's data or load. Also a structural flaw that has already let two sources of truth diverge.
+- **High** — the same consequences, behind a condition that is realistic and will occur: two concurrent requests, a retry after a timeout, a dependency failing mid-operation, roughly ten times today's data or load.
 - **Medium** — bounded and recoverable: a loud failure limited to one request, user, or job; a leak that needs days to matter; a cliff near a hundred times today's size; a structural flaw that taxes every change without causing wrong behavior.
 - **Low** — real, with a minor consequence.
+
+A finding whose trigger needs a future change to the code or its content is Medium at most: Medium when the change is routine and no test, type, or check would catch the break, Low otherwise.
 
 Three discriminators settle most ties: a silent failure outranks a loud one, a durable effect outranks a transient one, and "will happen in normal use" outranks "can happen". If the concrete damage cannot be stated, the severity is lower than it feels.
