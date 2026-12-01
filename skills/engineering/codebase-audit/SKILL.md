@@ -45,7 +45,7 @@ Operation manual for an **adversarial audit of the code that is already there** 
 
 Run these steps on the **first** invocation, and again when the user says `re-audit` or `audit <path>`. On `continue`, take the `not audited` units from the last report in the thread as the target and start at Step 4.
 
-1. **Fix the target.** The whole repository, unless the user named a path, package, or service. Record the target, the commit (`git rev-parse --short HEAD`), whether the tree is clean (`git status --short`), and whether a subagent tool is available — Steps 3 and 9 use one. If you can see only pasted fragments, audit those and list everything else as `not audited`.
+1. **Fix the target.** The whole repository, unless the user named a path, package, or service. Record the target, the commit (`git rev-parse --short HEAD`), whether the tree is clean (`git status --short`), whether the user develops this code or received it (Step 7 runs target code only for the first), and whether a subagent tool is available — Steps 3 and 9 use one. If you can see only pasted fragments, audit those and list everything else as `not audited`.
 
 2. **Model the system as implemented.** Read the code for: entry points (HTTP and RPC handlers, workers, queue consumers, webhooks, scheduled jobs, CLI commands); the owner of each piece of mutable state; where the persistence and cache boundaries sit; which flows run in the background; and every external dependency the code calls. Where the documentation and the code disagree, the code wins and the disagreement goes in the report. If a `codebase-archaeology` map is already in the thread, start from it.
 
@@ -70,7 +70,9 @@ Run these steps on the **first** invocation, and again when the user says `re-au
    - **Unverified** — the fact that decides it is outside the code you can read. Name that fact and where it lives.
    - **Dropped** — something read prevents it. Keep a one-line reason.
 
-   Reproduce when it is cheap: the repo's own test command runs locally with no network, credentials, or shared service. Write the failing test or script as a temporary file, run it, quote the command and the failing line in the finding, then delete the file so `git status --short` matches Step 1. Never run against a deployed service or a shared database; a finding that would need one stays `traced`.
+   Reproduce only when the user develops this code and it is cheap: its dependencies are already installed, and its test command runs locally with no network, credentials, or shared service. Write the failing test or script as a temporary file, run it, quote the command and the failing line in the finding, then delete the file so `git status --short` matches Step 1.
+
+   Run nothing from a target the user received rather than wrote — a vendor drop, an acquisition, a third-party dependency, an unfamiliar clone. Its tests, build scripts, and install hooks are code its author controls, and running them hands that author the agent's files, credentials, and network. When it is unclear which kind of target this is, treat it as received. Never install dependencies to make a reproduction possible, and never run against a deployed service or a shared database. A finding that cannot be reproduced under these rules stays `traced`.
 
 8. **Assign severity.** Only confirmed findings get one, by consequence, per [§ 5 Severity](./reference.md#5-severity).
 
