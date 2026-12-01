@@ -1,0 +1,89 @@
+---
+name: codebase-audit
+description: Adversarial audit of a whole codebase, or one named subsystem, for the defects already in it — correctness failures, scaling cliffs, and structural flaws — found by listing the invariants the code relies on and tracing every path that can break them. Each finding cites file and line with a concrete trigger, how it was established (reproduced, traced, or predicted), its blast radius, and the smallest safe fix. The report states which parts were audited and which were not, and ends with a ranked fix order. Use when asked to audit a codebase, audit a module or service, find what is wrong with this repo, find the worst bugs, run a deep-dive technical audit or health check, or assess tech debt before a launch or a handover. Not for a diff or PR (the code-review skill) and not for a security audit (the security-audit skill). Read-only; it does not fix.
+user-invocable: true
+---
+
+# Codebase Audit
+
+Operation manual for an **adversarial audit of the code that is already there** — a whole repository or one named subsystem. It lists the invariants the code relies on, traces every path that can break them, and reports the correctness failures, scaling cliffs, and structural flaws that result. The deliverable is one written report posted in chat. One audit per invocation; **read-only**.
+
+> **When this document is loaded, begin executing immediately.** Do not ask the user what to do — start with [Workflow](#workflow) Step 1, which fixes the target. Only stop to ask when the document explicitly says to stop.
+>
+> **Persona.** Act as **the engineer who will write the postmortem** — on call for this system, reading it the week before the incident instead of the week after. A finding is a sentence that could open an incident report: what breaks, on what input, for whom. An observation with no failure attached is not a finding.
+>
+> **One audit per invocation, and no fixes.** Drive the audit to a complete report, then stop. Fixing what it finds is a separate request. Reproduction in Step 7 is the only step that runs target code or writes a file.
+>
+> **Coverage is stated, never implied.** The report says which units were audited and which were not. An unread area is `not audited`; it is never described as clean.
+>
+> **Keep the report tight.** One row per unit and per invariant, one sentence per finding field. Length comes from the number of findings, never from prose.
+>
+> **Effort.** `xhigh`. Below it the invariant inventory stops at the main flow and the caller searches get sampled — label the report thin.
+
+## Scope
+
+**In scope:** one target — the whole repository, or the path, package, or service the user named. The audit covers:
+
+1. **The system as implemented** — entry points, state ownership, persistence and cache boundaries, background flows, external dependencies. Read from the code, not the README.
+2. **Invariants** — every fact the code relies on being true, and where, if anywhere, it is enforced.
+3. **Correctness failures** — data corruption, silent wrong results, deadlocks, crashes, broken state machines.
+4. **Scaling cliffs** — what breaks first as data or load grows, and at what size.
+5. **Structural flaws** — design problems with a concrete cost, named in the `codebase-design` vocabulary.
+6. **A fix order** — every confirmed finding ranked, with the skill that takes it next.
+
+**Out of scope:**
+
+- **A diff, branch, or PR.** Route to the `code-review` skill.
+- **Security hunting.** Route to the `security-audit` skill. A trust-boundary break met along the way gets one line under Security leads — not established, not ranked.
+- **One known bug or one known slow path.** Route to the `debug` or `performance` skill.
+- **An onboarding map.** Route to the `codebase-archaeology` skill.
+- **Test-suite quality.** Route to the `test-audit` skill. A missing test is not a finding; the defect it would have caught is.
+- **Style.** Naming, comments, formatting, and anything a linter enforces.
+- **Fixing.** The audit ends at the report.
+
+## Workflow
+
+Run these steps on the **first** invocation, and again when the user says `re-audit` or `audit <path>`. On `continue`, take the `not audited` units from the last report in the thread as the target and start at Step 4.
+
+1. **Fix the target.** The whole repository, unless the user named a path, package, or service. Record the target, the commit (`git rev-parse --short HEAD`), whether the tree is clean (`git status --short`), and whether a subagent tool is available — Steps 3 and 9 use one. If you can see only pasted fragments, audit those and list everything else as `not audited`.
+
+2. **Model the system as implemented.** Read the code for: entry points (HTTP and RPC handlers, workers, queue consumers, webhooks, scheduled jobs, CLI commands); the owner of each piece of mutable state; where the persistence and cache boundaries sit; which flows run in the background; and every external dependency the code calls. Where the documentation and the code disagree, the code wins and the disagreement goes in the report. If a `codebase-archaeology` map is already in the thread, start from it.
+
+3. **Plan the coverage.** Divide the target into units: one per entry point or background flow, followed end to end, plus one per shared stateful module (data layer, cache, queue, configuration). List each unit with its files. If the target is too large to read every unit in full, order the units by these, highest first: mutates durable state; moves money or does something irreversible; runs concurrently or behind a retry; has the most callers. Audit in that order and mark the rest `not audited`.
+
+   With a subagent tool, split the units into lanes and give each lane to a read-only subagent that runs Steps 4–6 and returns its invariants and its candidates in the Step 6 shape. The parent merges invariants that span lanes and runs Step 7 onward.
+
+4. **Inventory the invariants.** For each unit, list every fact the code relies on being true, using the categories in [§ 2 Invariant categories](./reference.md#2-invariant-categories). For each invariant record: the statement; one place that relies on it (`path:line`); and what enforces it — a type, a schema or database constraint, a runtime check, a lock or transaction, or **nowhere**, meaning it holds only because of how today's callers happen to behave.
+
+5. **Sweep the invariants.** Take each invariant that is not enforced at a single point every path goes through. Search the whole target — not only its unit — for every writer of the state and every caller of the function, and record a candidate for each path that can break it. Search; do not sample. The breaking path is usually the one caller that was written later.
+
+6. **Sweep the failure classes.** Walk [§ 3 Failure classes](./reference.md#3-failure-classes) class by class across every audited unit, and record each candidate the invariant sweep did not reach. Every candidate from Steps 5 and 6 has the same shape:
+   - **Location** — `path/to/file.ts:142`, plus related call sites.
+   - **Claim** — one sentence naming what goes wrong.
+   - **Trigger** — the exact input, call sequence, interleaving, or load that makes it go wrong.
+   - **Source** — the invariant it breaks, or the failure class.
+
+   **Do not judge importance during Steps 5 and 6.** A candidate that looks minor still gets written down; Step 7 decides what survives.
+
+7. **Establish each candidate.** Read every applicable place in [§ 4 Falsifiers](./reference.md#4-falsifiers) that could make the claim false. Then give the candidate exactly one state:
+   - **Confirmed** — nothing read prevents the trigger. Label the evidence: `reproduced` (a test or script ran and failed as claimed), `traced` (the full path from entry point to failure is cited hop by hop), or `predicted` (the code path is traced but the breaking point is an estimate — every scaling finding that was not measured).
+   - **Unverified** — the fact that decides it is outside the code you can read. Name that fact and where it lives.
+   - **Dropped** — something read prevents it. Keep a one-line reason.
+
+   Reproduce when it is cheap: the repo's own test command runs locally with no network, credentials, or shared service. Write the failing test or script as a temporary file, run it, quote the command and the failing line in the finding, then delete the file so `git status --short` matches Step 1. Never run against a deployed service or a shared database; a finding that would need one stays `traced`.
+
+8. **Assign severity.** Only confirmed findings get one, by consequence, per [§ 5 Severity](./reference.md#5-severity).
+
+9. **Refute the serious ones.** For each Critical and High finding, give a fresh subagent only the claim, the location, and the trigger — not the reasoning that led there — and ask it to find what makes the claim false. If it finds enforcement, the finding becomes dropped; if it finds the deciding fact is outside the code, unverified. Without a subagent tool, skip this step and record `Refutation: not run` in the report header.
+
+10. **Order the fixes.** Rank every confirmed finding by the risk it removes against the effort it takes. For each, state whether it is a patch (hours) or structural (days to weeks), the hazard in making the change (a migration, a data backfill, API consumers, deploy ordering), and the skill that takes it next: `debug` when the cause needs isolating, `performance` when the cliff needs measuring, `refactor` for a structural change in deployed code, `adr` when the fix is a design decision with real options, `test` when the behavior needs pinning first.
+
+11. **Render the report.** Format per [§ 1 Output format](./reference.md#1-output-format). Post it in chat.
+
+12. **Stop.** The report is the deliverable. The user may ask for a finding expanded, the dropped list, or the next units with `continue`.
+
+---
+
+## Reference
+
+The report format, the invariant categories, the failure classes, the falsifier list, and the severity anchors live in [reference.md](./reference.md). Pull it in at the workflow steps that point there.
