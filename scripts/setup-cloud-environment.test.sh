@@ -177,7 +177,8 @@ printf 'lock\n' > "$repo/packages/web/poetry.lock"
 printf 'lock\n' > "$repo/zzz/pnpm-lock.yaml"
 printf 'lock\n' > "$repo/aaa/poetry.lock"
 printf '%s\n' '{"name":"aaa"}' > "$repo/aaa/package.json"
-printf '%s\n' '{"name":"mmm","packageManager":"pnpm@11.3.0"}' > "$repo/mmm/package.json"
+pnpm_pin='pnpm@11.3.0+sha512.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+printf '%s\n' "{\"name\":\"mmm\",\"packageManager\":\"${pnpm_pin}\"}" > "$repo/mmm/package.json"
 printf '%s\n' '{"name":"root"}' > "$repo/package.json"
 
 git -C "$repo" init -q
@@ -210,7 +211,23 @@ git -C "$repo" add \
   if package_manager_applies . || package_manager_applies aaa; then
     fail "a nested packageManager must not apply to the repo root or to aaa"
   fi
-  printf '%s\n' '{"name":"root","packageManager":"pnpm@11.3.0"}' > package.json
+  printf '%s\n' '{"name":"mmm","description":"see \"packageManager\" docs"}' > mmm/package.json
+  if package_manager_applies mmm; then
+    fail "packageManager text outside the field was accepted"
+  fi
+  printf '%s\n' '{"name":"mmm","packageManager":"yarn@4.9.0+sha512.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}' > mmm/package.json
+  if package_manager_applies mmm; then
+    fail "a Yarn packageManager was accepted for pnpm"
+  fi
+  printf '%s\n' '{"name":"mmm","packageManager":"pnpm@11.3.0"}' > mmm/package.json
+  if package_manager_applies mmm; then
+    fail "a pnpm pin with no integrity hash was accepted"
+  fi
+  printf '%s\n' '{"name":"mmm","packageManager":"pnpm@11.3.0+sha512.aaa="}' > mmm/package.json
+  package_manager_applies mmm \
+    || fail "a pnpm pin with a padded sha512 hash was rejected"
+  printf '%s\n' "{\"name\":\"mmm\",\"packageManager\":\"${pnpm_pin}\"}" > mmm/package.json
+  printf '%s\n' "{\"name\":\"root\",\"packageManager\":\"${pnpm_pin}\"}" > package.json
   package_manager_applies aaa \
     || fail "a root packageManager should apply to a nested lockfile directory"
   package_manager_applies . \
@@ -223,7 +240,7 @@ mkdir -p "$nested/aaa" "$nested/mmm"
 printf 'lock\n' > "$nested/aaa/pnpm-lock.yaml"
 printf 'lock\n' > "$nested/mmm/pnpm-lock.yaml"
 printf '%s\n' '{"name":"aaa"}' > "$nested/aaa/package.json"
-printf '%s\n' '{"name":"mmm","packageManager":"pnpm@11.3.0"}' > "$nested/mmm/package.json"
+printf '%s\n' "{\"name\":\"mmm\",\"packageManager\":\"${pnpm_pin}\"}" > "$nested/mmm/package.json"
 git -C "$nested" init -q
 git -C "$nested" add -A
 (
@@ -237,7 +254,7 @@ git -C "$nested" add -A
   if pnpm_package_manager_declared; then
     fail "packageManager was reported when no lockfile directory declares it"
   fi
-  printf '%s\n' '{"name":"aaa","packageManager":"pnpm@11.3.0"}' > aaa/package.json
+  printf '%s\n' "{\"name\":\"aaa\",\"packageManager\":\"${pnpm_pin}\"}" > aaa/package.json
   pnpm_package_manager_declared \
     || fail "packageManager on the first nested lockfile was ignored"
 )

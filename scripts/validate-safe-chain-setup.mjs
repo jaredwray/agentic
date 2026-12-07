@@ -26,6 +26,7 @@ const GITHUB_CLI_FEATURE = 'ghcr.io/devcontainers/features/github-cli:1';
 const DOCKER_IN_DOCKER_FEATURE = 'ghcr.io/devcontainers/features/docker-in-docker:4';
 const IMAGE_PIN_RE =
   /^mcr\.microsoft\.com\/devcontainers\/javascript-node:\d+\.\d+\.\d+-[^:@]+@sha256:[a-f0-9]{64}$/;
+const PNPM_PIN = 'pnpm@11.3.0+sha512.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 
 const errors = [];
 const err = (msg) => errors.push(msg);
@@ -692,6 +693,11 @@ function writeExec(dir, name, body) {
 }
 
 function runBootstrap({ home, cwd, pathDir, systemPath = '/usr/bin:/bin', extraEnv = {} }) {
+  // The bootstrap reads package.json with node. Test PATHs hide the host node, so expose it
+  // without exposing host pnpm, uv, or pipx that sit beside it.
+  if (existsSync(pathDir) && !existsSync(join(pathDir, 'node'))) {
+    symlinkSync(process.execPath, join(pathDir, 'node'));
+  }
   return spawnSync('bash', [SCRIPT], {
     cwd,
     encoding: 'utf8',
@@ -753,7 +759,7 @@ try {
   writeFileSync(join(corepackDir, 'pnpm-lock.yaml'), '');
   writeFileSync(
     join(corepackDir, 'package.json'),
-    JSON.stringify({ name: 'x', packageManager: 'pnpm@11.3.0' }),
+    JSON.stringify({ name: 'x', packageManager: PNPM_PIN }),
   );
   const bin = join(corepackDir, 'bin');
   mkdirSync(bin);
@@ -800,7 +806,7 @@ try {
   writeFileSync(join(skipCorepackDir, 'pnpm-lock.yaml'), '');
   writeFileSync(
     join(skipCorepackDir, 'package.json'),
-    JSON.stringify({ name: 'x', packageManager: 'pnpm@11.3.0' }),
+    JSON.stringify({ name: 'x', packageManager: PNPM_PIN }),
   );
   const bin = join(skipCorepackDir, 'bin');
   mkdirSync(bin);
@@ -1110,7 +1116,7 @@ try {
   writeFileSync(join(repo, 'mmm/pnpm-lock.yaml'), '');
   writeFileSync(
     join(repo, 'mmm/package.json'),
-    JSON.stringify({ name: 'mmm', packageManager: 'pnpm@11.3.0' }),
+    JSON.stringify({ name: 'mmm', packageManager: PNPM_PIN }),
   );
   writeFileSync(join(repo, 'pnpm-lock.yaml'), '');
   writeFileSync(join(repo, 'package.json'), JSON.stringify({ name: 'root' }));
@@ -1152,6 +1158,46 @@ exit 1`,
   rmSync(nestedPmDir, { recursive: true, force: true });
 }
 
+// A Yarn packageManager, or the text "packageManager" outside the field, does not enable Corepack.
+const notPnpmDir = mkdtempSync(join(tmpdir(), 'safe-chain-not-pnpm-'));
+try {
+  const home = join(notPnpmDir, 'home');
+  const repo = join(notPnpmDir, 'repo');
+  const bin = join(notPnpmDir, 'bin');
+  const log = join(notPnpmDir, 'corepack.log');
+  mkdirSync(home, { recursive: true });
+  mkdirSync(join(repo, 'mmm'), { recursive: true });
+  mkdirSync(bin);
+  writeFileSync(log, '');
+  writeFileSync(join(repo, 'pnpm-lock.yaml'), '');
+  writeFileSync(
+    join(repo, 'package.json'),
+    JSON.stringify({ name: 'root', description: 'see "packageManager" docs' }),
+  );
+  writeFileSync(join(repo, 'mmm/pnpm-lock.yaml'), '');
+  writeFileSync(
+    join(repo, 'mmm/package.json'),
+    JSON.stringify({ name: 'mmm', packageManager: 'yarn@4.9.0+sha512.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' }),
+  );
+  const git = (...args) => spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8' });
+  if (git('init', '-q').status !== 0 || git('add', '-A').status !== 0) {
+    err('non-pnpm packageManager fixture: git init failed');
+  }
+  writeExec(bin, 'corepack', `printf '%s\\n' "$*" >> '${log.replace(/'/g, `'\\''`)}'; exit 0`);
+  const result = runBootstrap({ home, cwd: repo, pathDir: bin });
+  const out = `${result.stderr}${result.stdout}`;
+  if (result.status === 0 || !/pnpm is required/.test(out)) {
+    err(
+      `setup-cloud-environment.sh must not treat Yarn or incidental packageManager text as a pnpm pin (got ${result.status}: ${out})`,
+    );
+  }
+  if (readFileSync(log, 'utf8').trim() !== '') {
+    err(`setup-cloud-environment.sh must not enable Corepack for a non-pnpm packageManager (got: ${readFileSync(log, 'utf8')})`);
+  }
+} finally {
+  rmSync(notPnpmDir, { recursive: true, force: true });
+}
+
 // Corepack's shim uses a default release at a directory with no packageManager. A nested pin must
 // not make the repo root run that default, and a nested install must run in the nested directory.
 function writeCorepackPnpm(bin, pnpmLog) {
@@ -1191,7 +1237,7 @@ try {
   writeFileSync(join(repo, 'mmm/pnpm-lock.yaml'), '');
   writeFileSync(
     join(repo, 'mmm/package.json'),
-    JSON.stringify({ name: 'mmm', packageManager: 'pnpm@11.3.0' }),
+    JSON.stringify({ name: 'mmm', packageManager: PNPM_PIN }),
   );
   const git = (...args) => spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8' });
   if (git('init', '-q').status !== 0 || git('add', '-A').status !== 0) {
@@ -1227,7 +1273,7 @@ try {
   writeFileSync(join(repo, 'mmm/pnpm-lock.yaml'), '');
   writeFileSync(
     join(repo, 'mmm/package.json'),
-    JSON.stringify({ name: 'mmm', packageManager: 'pnpm@11.3.0' }),
+    JSON.stringify({ name: 'mmm', packageManager: PNPM_PIN }),
   );
   const git = (...args) => spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8' });
   if (git('init', '-q').status !== 0 || git('add', '-A').status !== 0) {

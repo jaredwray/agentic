@@ -232,7 +232,26 @@ first_lock() {
   return 1
 }
 
-# True when any pnpm lockfile's package.json declares packageManager.
+# Print the top-level packageManager when it is pnpm@<version>+sha512.<hash>.
+# A Yarn value, a missing hash, or the same text outside that field does not count.
+pnpm_package_manager_spec() {
+  local manifest="$1"
+  [[ -f "$manifest" ]] || return 1
+  command -v node >/dev/null 2>&1 || return 1
+  node --eval '
+    const fs = require("fs");
+    let data;
+    try { data = JSON.parse(fs.readFileSync(process.argv[1], "utf8")); }
+    catch { process.exit(1); }
+    if (!data || typeof data !== "object" || Array.isArray(data)) process.exit(1);
+    const value = data.packageManager;
+    if (typeof value !== "string") process.exit(1);
+    if (!/^pnpm@[^+\s]+\+sha512\.[A-Za-z0-9+/=_-]+$/.test(value)) process.exit(1);
+    process.stdout.write(value);
+  ' -- "$manifest"
+}
+
+# True when any pnpm lockfile directory, or an ancestor of one, has a hashed pnpm pin.
 pnpm_package_manager_declared() {
   local lockfile
   for lockfile in ${lockfiles[@]+"${lockfiles[@]}"}; do
@@ -242,7 +261,7 @@ pnpm_package_manager_declared() {
   return 1
 }
 
-# True when dir, or an ancestor up to the repo root, declares packageManager.
+# True when dir, or an ancestor up to the repo root, has a hashed pnpm pin.
 # Corepack walks that same path. A pin only in some other directory does not apply.
 package_manager_applies() {
   local dir="${1:-.}"
@@ -254,7 +273,7 @@ package_manager_applies() {
     else
       manifest="${dir}/package.json"
     fi
-    if [[ -f "$manifest" ]] && grep -q '"packageManager"' "$manifest"; then
+    if pnpm_package_manager_spec "$manifest" >/dev/null; then
       return 0
     fi
     if [[ "$dir" == "." ]]; then
