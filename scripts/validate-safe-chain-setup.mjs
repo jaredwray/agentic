@@ -26,7 +26,7 @@ const GITHUB_CLI_FEATURE = 'ghcr.io/devcontainers/features/github-cli:1';
 const DOCKER_IN_DOCKER_FEATURE = 'ghcr.io/devcontainers/features/docker-in-docker:4';
 const IMAGE_PIN_RE =
   /^mcr\.microsoft\.com\/devcontainers\/javascript-node:\d+\.\d+\.\d+-[^:@]+@sha256:[a-f0-9]{64}$/;
-const PNPM_PIN = 'pnpm@11.3.0+sha512.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+const PNPM_PIN = 'pnpm@11.3.0+sha512.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 
 const errors = [];
 const err = (msg) => errors.push(msg);
@@ -983,6 +983,13 @@ try {
     '-m runpy poetry',
     '-m runpy pdm',
     '-m runpy runpy pip',
+    '-m cProfile -m pip install x',
+    '-m cProfile -s cumtime -m pip install x',
+    '-m profile -m pip install x',
+    '-m pdb -c continue -m pip install x',
+    '-m pdb -mc continue pip install x',
+    '-m runpy cProfile -m pip install x',
+    '-m cProfile -m runpy pip install x',
   ]) {
     const run = python(args);
     if (run.status === 0 || !/Safe Chain is not set up/.test(run.stderr)) {
@@ -993,6 +1000,11 @@ try {
     'script.py -m pip',
     '-m venv .venv',
     '-m runpy venv .venv',
+    '-m cProfile -m venv .venv',
+    '-m cProfile script.py',
+    '-m profile -m pipdeptree',
+    '-m pdb -c continue script.py',
+    '-m pdb -cm pip',
     '-m pipdeptree',
     '-c "import pip"',
     "-Xfoo=m pip.py",
@@ -1373,6 +1385,87 @@ try {
   }
 } finally {
   rmSync(persistedShimDir, { recursive: true, force: true });
+}
+
+// A system pnpm earlier on PATH must not hide a Corepack shim left in ~/.safe-chain/bin.
+// The bootstrap puts that directory first before it runs pnpm.
+const shadowedShimDir = mkdtempSync(join(tmpdir(), 'safe-chain-shadowed-shim-'));
+try {
+  const home = join(shadowedShimDir, 'home');
+  const repo = join(shadowedShimDir, 'repo');
+  const sys = join(shadowedShimDir, 'sys');
+  const shimBin = join(home, '.safe-chain/bin');
+  const pnpmLog = join(shadowedShimDir, 'pnpm.log');
+  const curlLog = join(shadowedShimDir, 'curl.log');
+  mkdirSync(repo, { recursive: true });
+  mkdirSync(sys, { recursive: true });
+  mkdirSync(shimBin, { recursive: true });
+  writeFileSync(pnpmLog, '');
+  writeFileSync(curlLog, '');
+  writeFileSync(join(repo, 'pnpm-lock.yaml'), '');
+  writeFileSync(join(repo, 'package.json'), JSON.stringify({ name: 'root' }));
+  const git = (...args) => spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8' });
+  if (git('init', '-q').status !== 0 || git('add', '-A').status !== 0) {
+    err('shadowed corepack shim fixture: git init failed');
+  }
+  const pnpmLogQ = pnpmLog.replace(/'/g, `'\\''`);
+  const curlLogQ = curlLog.replace(/'/g, `'\\''`);
+  writeExec(sys, 'pnpm', `printf 'SYSTEM %s\\n' "$*" >> '${pnpmLogQ}'`);
+  writeExec(shimBin, 'pnpm', `printf 'SHIM %s\\n' "$*" >> '${pnpmLogQ}'`);
+  writeExec(sys, 'curl', `printf 'curl %s\\n' "$*" >> '${curlLogQ}'; exit 0`);
+  writeExec(sys, 'sha256sum', 'exit 0');
+  const systemPath = writeSystemTools(join(shadowedShimDir, 'tools'));
+  const result = runBootstrap({ home, cwd: repo, pathDir: sys, systemPath });
+  const out = `${result.stderr}${result.stdout}`;
+  const calls = readFileSync(pnpmLog, 'utf8');
+  if (result.status === 0 || !/no packageManager/.test(out)) {
+    err(
+      `setup-cloud-environment.sh must refuse a persisted Corepack pnpm that is behind another pnpm (got ${result.status}: ${out})`,
+    );
+  }
+  if (calls.trim() !== '' || readFileSync(curlLog, 'utf8').trim() !== '') {
+    err(
+      `setup-cloud-environment.sh must not run pnpm or download Safe Chain when that shadowed shim has no pin (got: ${calls}${readFileSync(curlLog, 'utf8')})`,
+    );
+  }
+} finally {
+  rmSync(shadowedShimDir, { recursive: true, force: true });
+}
+
+// The same shim reached through a symlinked PATH entry is still Corepack.
+const linkedShimDir = mkdtempSync(join(tmpdir(), 'safe-chain-linked-shim-'));
+try {
+  const home = join(linkedShimDir, 'home');
+  const repo = join(linkedShimDir, 'repo');
+  const link = join(linkedShimDir, 'bin-link');
+  const shimBin = join(home, '.safe-chain/bin');
+  const pnpmLog = join(linkedShimDir, 'pnpm.log');
+  mkdirSync(repo, { recursive: true });
+  mkdirSync(shimBin, { recursive: true });
+  writeFileSync(pnpmLog, '');
+  writeFileSync(join(repo, 'pnpm-lock.yaml'), '');
+  writeFileSync(join(repo, 'package.json'), JSON.stringify({ name: 'root' }));
+  const git = (...args) => spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8' });
+  if (git('init', '-q').status !== 0 || git('add', '-A').status !== 0) {
+    err('linked corepack shim fixture: git init failed');
+  }
+  writeLoggingTool(shimBin, 'pnpm', pnpmLog);
+  symlinkSync(shimBin, link);
+  writeFakeInstaller(link);
+  const systemPath = writeSystemTools(join(linkedShimDir, 'tools'));
+  const result = runBootstrap({ home, cwd: repo, pathDir: link, systemPath });
+  const out = `${result.stderr}${result.stdout}`;
+  const calls = readFileSync(pnpmLog, 'utf8');
+  if (result.status === 0 || !/no packageManager/.test(out)) {
+    err(
+      `setup-cloud-environment.sh must refuse a Corepack pnpm reached through a symlinked PATH (got ${result.status}: ${out})`,
+    );
+  }
+  if (calls.trim() !== '') {
+    err(`setup-cloud-environment.sh must not run a symlinked Corepack pnpm before that refusal (got: ${calls})`);
+  }
+} finally {
+  rmSync(linkedShimDir, { recursive: true, force: true });
 }
 
 const persistedShimPinnedDir = mkdtempSync(join(tmpdir(), 'safe-chain-persisted-shim-pinned-'));

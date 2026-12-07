@@ -87,6 +87,19 @@ assert_blocked -m runpy uv
 assert_blocked -m runpy poetry
 assert_blocked -m runpy pdm
 assert_blocked -m runpy runpy pip
+assert_blocked -m cProfile -m pip
+assert_blocked -m cProfile -s cumtime -m pip
+assert_blocked -m cProfile -o out.prof -m pip
+assert_blocked -m cProfile -oout.prof -m pip.__main__
+assert_blocked -m cProfile --outfile=out.prof -m pip
+assert_blocked -m profile -m pip
+assert_blocked -m profile -m runpy pip
+assert_blocked -m pdb -c continue -m pip
+assert_blocked -m pdb --command continue -m pdm
+assert_blocked -m pdb -mc continue pip
+assert_blocked -m pdb -m -- pip
+assert_blocked -m runpy cProfile -m pip
+assert_blocked -m cProfile -m pdb -c continue -m uv
 
 assert_allowed -Xfoo=m pip.py
 assert_allowed -Wignore::m pip.py
@@ -98,6 +111,13 @@ assert_allowed -m venv -m pip
 assert_allowed -m pipdeptree
 assert_allowed script.py -m pip
 assert_allowed -m runpy venv
+assert_allowed -m cProfile -m venv
+assert_allowed -m cProfile script.py
+assert_allowed -m cProfile -- -m pip
+assert_allowed -m profile -m pipdeptree
+assert_allowed -m pdb script.py
+assert_allowed -m pdb -c continue script.py
+assert_allowed -m pdb -cm pip
 
 # Shim directory first, with a trailing slash, must still reach the real interpreter.
 # stub-sys holds bash for the shebang and does not hold python3.
@@ -257,6 +277,40 @@ if PATH="$glob_root/shim[s]" real_tool rg; then
   fail "literal shim directory with a glob character was accepted"
 fi
 
+# --- pnpm_is_corepack_shim -------------------------------------------------
+
+corepack_bin="$tmp/rt/corepack-bin"
+mkdir -p "$corepack_bin"
+write_exec "$corepack_bin/pnpm" '#!/bin/sh
+exit 0'
+SAFE_CHAIN_BIN="$corepack_bin"
+SAFE_CHAIN_SHIMS="$shims"
+
+if ! PATH="$corepack_bin" pnpm_is_corepack_shim; then
+  fail "pnpm in SAFE_CHAIN_BIN was not recognized as the Corepack shim"
+fi
+if ! PATH="$corepack_bin/" pnpm_is_corepack_shim; then
+  fail "a trailing slash on the Corepack bin was not recognized"
+fi
+if ! PATH="$corepack_bin//" pnpm_is_corepack_shim; then
+  fail "a repeated slash on the Corepack bin was not recognized"
+fi
+if ! PATH="$corepack_bin/." pnpm_is_corepack_shim; then
+  fail "a dot segment on the Corepack bin was not recognized"
+fi
+ln -s "$corepack_bin" "$tmp/rt/corepack-link"
+if ! PATH="$tmp/rt/corepack-link" pnpm_is_corepack_shim; then
+  fail "a symlink to the Corepack bin was not recognized"
+fi
+if PATH="$bin" pnpm_is_corepack_shim; then
+  fail "a pnpm outside SAFE_CHAIN_BIN was treated as the Corepack shim"
+fi
+SAFE_CHAIN_BIN="${corepack_bin}/"
+if ! PATH="$corepack_bin" pnpm_is_corepack_shim; then
+  fail "a trailing slash on SAFE_CHAIN_BIN hid the Corepack shim"
+fi
+SAFE_CHAIN_BIN="$corepack_bin"
+
 # --- find_files and first_lock --------------------------------------------
 
 repo="$tmp/repo"
@@ -269,7 +323,7 @@ printf 'lock\n' > "$repo/packages/web/poetry.lock"
 printf 'lock\n' > "$repo/zzz/pnpm-lock.yaml"
 printf 'lock\n' > "$repo/aaa/poetry.lock"
 printf '%s\n' '{"name":"aaa"}' > "$repo/aaa/package.json"
-pnpm_pin='pnpm@11.3.0+sha512.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+pnpm_pin='pnpm@11.3.0+sha512.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
 printf '%s\n' "{\"name\":\"mmm\",\"packageManager\":\"${pnpm_pin}\"}" > "$repo/mmm/package.json"
 printf '%s\n' '{"name":"root"}' > "$repo/package.json"
 
@@ -317,12 +371,38 @@ git -C "$repo" add \
     fail "a pnpm pin with no integrity hash was accepted"
   fi
   printf '%s\n' '{"name":"mmm","packageManager":"pnpm@11.3.0+sha512.aaa="}' > mmm/package.json
-  package_manager_applies mmm \
-    || fail "a pnpm pin with a padded sha512 hash was rejected"
+  if package_manager_applies mmm; then
+    fail "a pnpm pin with a non-hex sha512 hash was accepted"
+  fi
+  printf '%s\n' '{"name":"mmm","packageManager":"pnpm@11.3.0+sha512.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}' > mmm/package.json
+  if package_manager_applies mmm; then
+    fail "a 64-character sha512 hash was accepted"
+  fi
+  printf '%s\n' '{"name":"mmm","packageManager":"pnpm@https://evil.example/pnpm.tgz?x=1+sha512.aaaa"}' > mmm/package.json
+  if package_manager_applies mmm; then
+    fail "a URL packageManager was accepted"
+  fi
   printf '%s\n' "{\"name\":\"mmm\",\"packageManager\":\"${pnpm_pin}\"}" > mmm/package.json
   printf '%s\n' "{\"name\":\"root\",\"packageManager\":\"${pnpm_pin}\"}" > package.json
+  printf '%s\n' '{"name":"aaa","packageManager":"pnpm@9.0.0"}' > aaa/package.json
+  if package_manager_applies aaa; then
+    fail "an unhashed packageManager in aaa inherited the root pin"
+  fi
+  if pnpm_package_manager_declared; then
+    fail "an unhashed nested packageManager must not count as every lockfile pinned"
+  fi
+  printf '%s\n' '{' > aaa/package.json
+  if package_manager_applies aaa; then
+    fail "invalid package.json in aaa inherited the root pin"
+  fi
+  printf '%s\n' '{"name":"aaa"}' > aaa/package.json
   package_manager_applies aaa \
     || fail "a root packageManager should apply to a nested lockfile directory"
+  pre_pin="pnpm@11.3.0-rc.1+sha512.${pnpm_pin#*sha512.}"
+  printf '%s\n' "{\"name\":\"aaa\",\"packageManager\":\"${pre_pin}\"}" > aaa/package.json
+  package_manager_applies aaa \
+    || fail "a prerelease pnpm pin with a 128-character hash was rejected"
+  printf '%s\n' '{"name":"aaa"}' > aaa/package.json
   package_manager_applies . \
     || fail "a root packageManager should apply at the repo root"
   pnpm_package_manager_declared \

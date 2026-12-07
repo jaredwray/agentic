@@ -154,7 +154,9 @@ real_tool() {
 pnpm_is_corepack_shim() {
   local found
   found=$(command_outside_shims "$SAFE_CHAIN_SHIMS" pnpm) || return 1
-  [[ "$found" == "${SAFE_CHAIN_BIN}/pnpm" ]]
+  # Match the file, not the spelling. A symlink, an extra slash, or a dot
+  # segment still points at the Corepack shim.
+  [[ -e "${SAFE_CHAIN_BIN}/pnpm" && "$found" -ef "${SAFE_CHAIN_BIN}/pnpm" ]]
 }
 
 # Interpreter stub: run Python, but refuse a package manager invoked as a module.
@@ -213,14 +215,139 @@ while (( i < n )); do
           module="\${args[i+1]:-}"
           next_i=\$((i + 2))
         fi
-        # python -m runpy pip runs pip. Walk chained runpy arguments to the target module.
-        while [[ "\${module%%.*}" == runpy ]]; do
-          if (( next_i >= n )); then
-            module=""
-            break
-          fi
-          module="\${args[next_i]}"
-          next_i=\$((next_i + 1))
+        # python -m runpy pip, python -m cProfile -m pip, python -m profile -m pip,
+        # and python -m pdb -m pip all run pip. Walk those launchers to the target.
+        while true; do
+          case "\$module" in
+            runpy|runpy.*)
+              if (( next_i >= n )); then
+                module=""
+                break
+              fi
+              module="\${args[next_i]}"
+              next_i=\$((next_i + 1))
+              ;;
+            cProfile|profile)
+              launcher_module=0
+              launcher_stop=0
+              while (( next_i < n && launcher_stop == 0 )); do
+                launcher_arg="\${args[next_i]}"
+                case "\$launcher_arg" in
+                  --)
+                    next_i=\$((next_i + 1))
+                    launcher_stop=1
+                    ;;
+                  -)
+                    launcher_stop=1
+                    ;;
+                  -m)
+                    launcher_module=1
+                    next_i=\$((next_i + 1))
+                    ;;
+                  -o|-s|--outfile|--sort)
+                    next_i=\$((next_i + 2))
+                    ;;
+                  --outfile=*|--sort=*)
+                    next_i=\$((next_i + 1))
+                    ;;
+                  -o*|-s*)
+                    next_i=\$((next_i + 1))
+                    ;;
+                  -*)
+                    launcher_stop=1
+                    ;;
+                  *)
+                    launcher_stop=1
+                    ;;
+                esac
+              done
+              if (( launcher_module && next_i < n )); then
+                module="\${args[next_i]}"
+                next_i=\$((next_i + 1))
+              else
+                break
+              fi
+              ;;
+            pdb)
+              launcher_module=0
+              launcher_stop=0
+              while (( next_i < n && launcher_stop == 0 )); do
+                launcher_arg="\${args[next_i]}"
+                case "\$launcher_arg" in
+                  --)
+                    next_i=\$((next_i + 1))
+                    launcher_stop=1
+                    ;;
+                  -)
+                    launcher_stop=1
+                    ;;
+                  --command)
+                    next_i=\$((next_i + 2))
+                    ;;
+                  --command=*)
+                    next_i=\$((next_i + 1))
+                    ;;
+                  --help)
+                    next_i=\$((next_i + 1))
+                    ;;
+                  -c)
+                    next_i=\$((next_i + 2))
+                    ;;
+                  -c*)
+                    next_i=\$((next_i + 1))
+                    ;;
+                  -m)
+                    launcher_module=1
+                    next_i=\$((next_i + 1))
+                    ;;
+                  -h)
+                    next_i=\$((next_i + 1))
+                    ;;
+                  -*)
+                    cluster="\${launcher_arg:1}"
+                    k=0
+                    pclen=\${#cluster}
+                    while (( k < pclen && launcher_stop == 0 )); do
+                      pc="\${cluster:k:1}"
+                      case "\$pc" in
+                        m)
+                          launcher_module=1
+                          k=\$((k + 1))
+                          ;;
+                        h)
+                          k=\$((k + 1))
+                          ;;
+                        c)
+                          prest="\${cluster:k+1}"
+                          if [[ -z "\$prest" ]]; then
+                            next_i=\$((next_i + 1))
+                          fi
+                          k=\$pclen
+                          ;;
+                        *)
+                          launcher_stop=1
+                          k=\$pclen
+                          ;;
+                      esac
+                    done
+                    next_i=\$((next_i + 1))
+                    ;;
+                  *)
+                    launcher_stop=1
+                    ;;
+                esac
+              done
+              if (( launcher_module && next_i < n )); then
+                module="\${args[next_i]}"
+                next_i=\$((next_i + 1))
+              else
+                break
+              fi
+              ;;
+            *)
+              break
+              ;;
+          esac
         done
         if [[ -n "\$module" ]]; then
           module_blocked "\$module"
@@ -328,23 +455,29 @@ first_lock() {
   return 1
 }
 
-# Print the top-level packageManager when it is pnpm@<version>+sha512.<hash>.
-# A Yarn value, a missing hash, or the same text outside that field does not count.
+# Print the top-level packageManager when it is pnpm@<semver>+sha512.<128 hex>.
+# Exit 1 when that field is absent or empty: the caller keeps walking ancestors.
+# Exit 2 when the file is not JSON, or the field is set and is not that pin.
+# Corepack stops at the first packageManager field, so a nearer unhashed pnpm,
+# a Yarn value, or a URL locator must not inherit an ancestor pin.
 pnpm_package_manager_spec() {
   local manifest="$1"
+  local status=0
   [[ -f "$manifest" ]] || return 1
   command -v node >/dev/null 2>&1 || return 1
   node --eval '
     const fs = require("fs");
     let data;
     try { data = JSON.parse(fs.readFileSync(process.argv[1], "utf8")); }
-    catch { process.exit(1); }
-    if (!data || typeof data !== "object" || Array.isArray(data)) process.exit(1);
+    catch { process.exit(2); }
+    if (!data || typeof data !== "object" || Array.isArray(data)) process.exit(2);
     const value = data.packageManager;
-    if (typeof value !== "string") process.exit(1);
-    if (!/^pnpm@[^+\s]+\+sha512\.[A-Za-z0-9+/=_-]+$/.test(value)) process.exit(1);
+    if (!value) process.exit(1);
+    if (typeof value !== "string") process.exit(2);
+    if (!/^pnpm@\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?\+sha512\.[0-9a-f]{128}$/.test(value)) process.exit(2);
     process.stdout.write(value);
-  ' -- "$manifest"
+  ' -- "$manifest" || status=$?
+  return "$status"
 }
 
 # True only when every pnpm lockfile directory, or an ancestor of it, has a hashed pnpm pin.
@@ -363,7 +496,7 @@ pnpm_package_manager_declared() {
 # Corepack walks that same path. A pin only in some other directory does not apply.
 package_manager_applies() {
   local dir="${1:-.}"
-  local manifest
+  local manifest status
   while true; do
     if [[ "$dir" == "." || -z "$dir" ]]; then
       manifest="package.json"
@@ -371,8 +504,16 @@ package_manager_applies() {
     else
       manifest="${dir}/package.json"
     fi
-    if pnpm_package_manager_spec "$manifest" >/dev/null; then
-      return 0
+    if [[ -f "$manifest" ]]; then
+      status=0
+      pnpm_package_manager_spec "$manifest" >/dev/null || status=$?
+      if [[ "$status" -eq 0 ]]; then
+        return 0
+      fi
+      # This file is the one Corepack would use, and it is not a hashed pnpm pin.
+      if [[ "$status" -eq 2 ]]; then
+        return 1
+      fi
     fi
     if [[ "$dir" == "." ]]; then
       return 1
@@ -406,7 +547,15 @@ main() {
   fi
 
   if first_lock pnpm-lock.yaml >/dev/null; then
-    if pnpm_is_corepack_shim; then
+    # A pnpm already in ~/.safe-chain/bin is the one that runs after PATH is
+    # prepended, even when another pnpm is earlier on PATH right now.
+    if [[ -f "${SAFE_CHAIN_BIN}/pnpm" && -x "${SAFE_CHAIN_BIN}/pnpm" ]]; then
+      corepack_pnpm=1
+      case ":${PATH}:" in
+        *":${SAFE_CHAIN_BIN}:"*) ;;
+        *) export PATH="${SAFE_CHAIN_BIN}:${PATH}" ;;
+      esac
+    elif pnpm_is_corepack_shim; then
       corepack_pnpm=1
     elif ! real_tool pnpm \
       && command -v corepack >/dev/null \
