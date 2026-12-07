@@ -13,7 +13,7 @@
     "dev": "pnpm build && wrangler dev",
     "typecheck": "pnpm build && wrangler types && tsc --noEmit",
     "test": "pnpm build && vitest run",
-    "validate": "node scripts/validate-skills.mjs && node scripts/validate-safe-chain-setup.mjs",
+    "validate": "node scripts/validate-skills.mjs && node scripts/validate-safe-chain-setup.mjs && bash scripts/setup-cloud-environment.test.sh",
     "check": "pnpm validate && pnpm typecheck && pnpm test && wrangler deploy --dry-run --outdir dist",
     "deploy": "pnpm build && wrangler deploy"
   },

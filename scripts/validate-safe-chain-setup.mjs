@@ -26,6 +26,7 @@ const GITHUB_CLI_FEATURE = 'ghcr.io/devcontainers/features/github-cli:1';
 const DOCKER_IN_DOCKER_FEATURE = 'ghcr.io/devcontainers/features/docker-in-docker:4';
 const IMAGE_PIN_RE =
   /^mcr\.microsoft\.com\/devcontainers\/javascript-node:\d+\.\d+\.\d+-[^:@]+@sha256:[a-f0-9]{64}$/;
+const PNPM_PIN = 'pnpm@11.3.0+sha512.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 
 const errors = [];
 const err = (msg) => errors.push(msg);
@@ -692,6 +693,11 @@ function writeExec(dir, name, body) {
 }
 
 function runBootstrap({ home, cwd, pathDir, systemPath = '/usr/bin:/bin', extraEnv = {} }) {
+  // The bootstrap reads package.json with node. Test PATHs hide the host node, so expose it
+  // without exposing host pnpm, uv, or pipx that sit beside it.
+  if (existsSync(pathDir) && !existsSync(join(pathDir, 'node'))) {
+    symlinkSync(process.execPath, join(pathDir, 'node'));
+  }
   return spawnSync('bash', [SCRIPT], {
     cwd,
     encoding: 'utf8',
@@ -753,7 +759,7 @@ try {
   writeFileSync(join(corepackDir, 'pnpm-lock.yaml'), '');
   writeFileSync(
     join(corepackDir, 'package.json'),
-    JSON.stringify({ name: 'x', packageManager: 'pnpm@11.3.0' }),
+    JSON.stringify({ name: 'x', packageManager: PNPM_PIN }),
   );
   const bin = join(corepackDir, 'bin');
   mkdirSync(bin);
@@ -800,7 +806,7 @@ try {
   writeFileSync(join(skipCorepackDir, 'pnpm-lock.yaml'), '');
   writeFileSync(
     join(skipCorepackDir, 'package.json'),
-    JSON.stringify({ name: 'x', packageManager: 'pnpm@11.3.0' }),
+    JSON.stringify({ name: 'x', packageManager: PNPM_PIN }),
   );
   const bin = join(skipCorepackDir, 'bin');
   mkdirSync(bin);
@@ -962,16 +968,39 @@ try {
     '-mpip install x',
     '-I -m pip install x',
     '-Im pip install x',
+    '-Impip install x',
+    '-BW ignore -m pip install x',
+    '--check-hash-based-pycs default -m pip install x',
     '-W ignore -m uv pip install x',
     '-m pip.__main__ install x',
     '-mpip._internal.cli.main install x',
+    '-m pip3 install x',
+    '-m pdm install x',
+    '-m runpy pip install x',
+    '-m runpy pip.__main__',
+    '-m runpy pipx',
+    '-m runpy uv',
+    '-m runpy poetry',
+    '-m runpy pdm',
+    '-m runpy runpy pip',
   ]) {
     const run = python(args);
     if (run.status === 0 || !/Safe Chain is not set up/.test(run.stderr)) {
       err(`a failed bootstrap must block "python3 ${args}" (got ${run.status}: ${run.stdout}${run.stderr})`);
     }
   }
-  for (const args of ['script.py -m pip', '-m venv .venv', '-m pipdeptree', '-c "import pip"']) {
+  for (const args of [
+    'script.py -m pip',
+    '-m venv .venv',
+    '-m runpy venv .venv',
+    '-m pipdeptree',
+    '-c "import pip"',
+    "-Xfoo=m pip.py",
+    "-Wignore::m pip.py",
+    "-c'import random' pip",
+    "-c'print(1)' -m pip",
+    '- -m pip',
+  ]) {
     const run = python(args);
     if (run.status !== 0 || !run.stdout.startsWith('real python3 ')) {
       err(`a failed bootstrap must still run "python3 ${args}" (got ${run.status}: ${run.stdout}${run.stderr})`);
@@ -1003,7 +1032,7 @@ exit 0' > "$out"`,
 // on a tool being absent: /usr/bin on a developer machine or a CI image may have pipx or uv.
 function writeSystemTools(dir) {
   mkdirSync(dir, { recursive: true });
-  for (const tool of ['bash', 'sh', 'env', 'cat', 'mktemp', 'rm', 'dirname', 'mkdir', 'grep', 'chmod']) {
+  for (const tool of ['bash', 'sh', 'env', 'cat', 'mktemp', 'rm', 'dirname', 'mkdir', 'grep', 'chmod', 'git']) {
     const found = spawnSync('sh', ['-c', `command -v ${tool}`], { encoding: 'utf8' }).stdout.trim();
     if (!found) {
       err(`validate-safe-chain-setup needs ${tool} on PATH`);
@@ -1049,41 +1078,330 @@ try {
   rmSync(polyglotDir, { recursive: true, force: true });
 }
 
-// A uv root on a machine without uv: fail closed without pipx; with pipx, install uv through it
-// only after the shims exist, into ~/.safe-chain/bin, which is already on the persisted PATH.
-const pipxDir = mkdtempSync(join(tmpdir(), 'safe-chain-pipx-'));
-try {
-  const home = join(pipxDir, 'home');
-  const bin = join(pipxDir, 'bin');
-  const log = join(pipxDir, 'calls.log');
-  mkdirSync(home, { recursive: true });
-  mkdirSync(bin);
-  writeFileSync(log, '');
-  writeFileSync(join(pipxDir, 'uv.lock'), '');
-  writeFakeInstaller(bin);
-  const systemPath = writeSystemTools(join(pipxDir, 'tools'));
-  const noUv = runBootstrap({ home, cwd: pipxDir, pathDir: bin, systemPath });
-  if (noUv.status === 0 || !/uv is required/.test(noUv.stderr)) {
-    err(`setup-cloud-environment.sh must fail closed when uv.lock has no uv and no pipx (got ${noUv.status}: ${noUv.stderr || noUv.stdout})`);
+// A uv or poetry root on a machine without that tool fails closed before Safe Chain is downloaded.
+// pipx must not fetch an unpinned copy.
+for (const tool of ['uv', 'poetry']) {
+  const pipxDir = mkdtempSync(join(tmpdir(), `safe-chain-${tool}-`));
+  try {
+    const home = join(pipxDir, 'home');
+    const bin = join(pipxDir, 'bin');
+    const log = join(pipxDir, 'calls.log');
+    const ghPath = join(pipxDir, 'github-path');
+    mkdirSync(home, { recursive: true });
+    mkdirSync(bin);
+    writeFileSync(log, '');
+    writeFileSync(ghPath, '');
+    writeFileSync(join(pipxDir, `${tool}.lock`), '');
+    writeExec(
+      bin,
+      'curl',
+      `printf 'curl %s\\n' "$*" >> '${log.replace(/'/g, `'\\''`)}'
+out=""
+prev=""
+for a in "$@"; do
+  if [ "$prev" = "-o" ]; then out=$a; fi
+  prev=$a
+done
+printf '%s\\n' '#!/bin/sh
+mkdir -p "$HOME/.safe-chain/shims" "$HOME/.safe-chain/bin"
+exit 0' > "$out"`,
+    );
+    writeExec(bin, 'sha256sum', 'exit 0');
+    const systemPath = writeSystemTools(join(pipxDir, 'tools'));
+    const missing = runBootstrap({
+      home,
+      cwd: pipxDir,
+      pathDir: bin,
+      systemPath,
+      extraEnv: { GITHUB_PATH: ghPath },
+    });
+    const missingOut = `${missing.stderr}${missing.stdout}`;
+    if (missing.status === 0 || !new RegExp(`${tool} is required`).test(missingOut)) {
+      err(`setup-cloud-environment.sh must fail closed when ${tool}.lock has no ${tool} (got ${missing.status}: ${missingOut})`);
+    }
+    if (readFileSync(log, 'utf8').includes('curl') || existsSync(join(home, '.profile')) || readFileSync(ghPath, 'utf8') !== '') {
+      err(`setup-cloud-environment.sh must reject a missing ${tool} before downloading Safe Chain or writing PATH (got: ${readFileSync(log, 'utf8')})`);
+    }
+    writeExec(bin, 'pipx', `printf 'pipx %s\\n' "$*" >> '${log.replace(/'/g, `'\\''`)}'\nexit 0`);
+    const withPipx = runBootstrap({
+      home,
+      cwd: pipxDir,
+      pathDir: bin,
+      systemPath,
+      extraEnv: { GITHUB_PATH: ghPath },
+    });
+    const calls = readFileSync(log, 'utf8');
+    const pipxOut = `${withPipx.stderr}${withPipx.stdout}`;
+    if (withPipx.status === 0 || !new RegExp(`${tool} is required`).test(pipxOut)) {
+      err(
+        `setup-cloud-environment.sh must fail closed when ${tool} is missing even if pipx is on PATH (got ${withPipx.status}: ${pipxOut})`,
+      );
+    }
+    if (new RegExp(`pipx|install ${tool}`).test(calls)) {
+      err(`setup-cloud-environment.sh must not pipx-install ${tool} (got: ${calls})`);
+    }
+  } finally {
+    rmSync(pipxDir, { recursive: true, force: true });
   }
+}
+
+// A pin on one lockfile must not enable Corepack while the root or a sibling lockfile has none.
+const nestedPmDir = mkdtempSync(join(tmpdir(), 'safe-chain-nested-pm-'));
+try {
+  const home = join(nestedPmDir, 'home');
+  const repo = join(nestedPmDir, 'repo');
+  const bin = join(nestedPmDir, 'bin');
+  mkdirSync(home, { recursive: true });
+  mkdirSync(join(repo, 'aaa'), { recursive: true });
+  mkdirSync(join(repo, 'mmm'), { recursive: true });
+  mkdirSync(bin);
+  writeFileSync(join(repo, 'aaa/pnpm-lock.yaml'), '');
+  writeFileSync(join(repo, 'aaa/package.json'), JSON.stringify({ name: 'aaa' }));
+  writeFileSync(join(repo, 'mmm/pnpm-lock.yaml'), '');
+  writeFileSync(
+    join(repo, 'mmm/package.json'),
+    JSON.stringify({ name: 'mmm', packageManager: PNPM_PIN }),
+  );
+  writeFileSync(join(repo, 'pnpm-lock.yaml'), '');
+  writeFileSync(join(repo, 'package.json'), JSON.stringify({ name: 'root' }));
+  const git = (...args) => spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8' });
+  const init = git('init', '-q');
+  if (init.status !== 0) err(`nested packageManager fixture: git init failed: ${init.stderr}`);
+  const add = git('add', '-A');
+  if (add.status !== 0) err(`nested packageManager fixture: git add failed: ${add.stderr}`);
+  const log = join(nestedPmDir, 'corepack.log');
+  writeFileSync(log, '');
   writeExec(
     bin,
-    'pipx',
-    `[ -d "$HOME/.safe-chain/shims" ] || { echo "pipx ran before Safe Chain" >&2; exit 9; }
-printf 'pipx %s %s\\n' "$PIPX_BIN_DIR" "$*" >> '${log}'
-printf '#!/bin/sh\\nprintf "uv %%s\\\\n" "$*" >> "%s"\\n' '${log}' > "$PIPX_BIN_DIR/uv"
-chmod +x "$PIPX_BIN_DIR/uv"`,
+    'corepack',
+    `printf '%s\\n' "$*" >> '${log.replace(/'/g, `'\\''`)}'
+prev=""
+for a in "$@"; do
+  if [ "$prev" = "--install-directory" ]; then
+    mkdir -p "$a"
+    exit 0
+  fi
+  prev=$a
+done
+exit 1`,
   );
-  const withPipx = runBootstrap({ home, cwd: pipxDir, pathDir: bin, systemPath });
-  const calls = readFileSync(log, 'utf8');
-  if (withPipx.status !== 0) {
-    err(`setup-cloud-environment.sh must install a missing uv with pipx (got ${withPipx.status}: ${withPipx.stderr || withPipx.stdout})`);
+  const systemPath = writeSystemTools(join(nestedPmDir, 'tools'));
+  const result = runBootstrap({ home, cwd: repo, pathDir: bin, systemPath });
+  const out = `${result.stderr}${result.stdout}`;
+  const logged = readFileSync(log, 'utf8');
+  if (logged.trim() !== '') {
+    err(`setup-cloud-environment.sh must not enable Corepack when another pnpm lockfile has no pin (got: ${logged})`);
   }
-  if (!calls.includes(`pipx ${home}/.safe-chain/bin install uv`) || !calls.includes('uv sync --locked')) {
-    err(`setup-cloud-environment.sh must pipx-install uv into ~/.safe-chain/bin, then sync (got: ${calls})`);
+  if (result.status === 0 || !/pnpm is required/.test(out)) {
+    err(
+      `setup-cloud-environment.sh must fail closed when a later lockfile's pin does not cover the root (got ${result.status}: ${out})`,
+    );
   }
 } finally {
-  rmSync(pipxDir, { recursive: true, force: true });
+  rmSync(nestedPmDir, { recursive: true, force: true });
+}
+
+// A Yarn packageManager, or the text "packageManager" outside the field, does not enable Corepack.
+const notPnpmDir = mkdtempSync(join(tmpdir(), 'safe-chain-not-pnpm-'));
+try {
+  const home = join(notPnpmDir, 'home');
+  const repo = join(notPnpmDir, 'repo');
+  const bin = join(notPnpmDir, 'bin');
+  const log = join(notPnpmDir, 'corepack.log');
+  mkdirSync(home, { recursive: true });
+  mkdirSync(join(repo, 'mmm'), { recursive: true });
+  mkdirSync(bin);
+  writeFileSync(log, '');
+  writeFileSync(join(repo, 'pnpm-lock.yaml'), '');
+  writeFileSync(
+    join(repo, 'package.json'),
+    JSON.stringify({ name: 'root', description: 'see "packageManager" docs' }),
+  );
+  writeFileSync(join(repo, 'mmm/pnpm-lock.yaml'), '');
+  writeFileSync(
+    join(repo, 'mmm/package.json'),
+    JSON.stringify({ name: 'mmm', packageManager: 'yarn@4.9.0+sha512.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' }),
+  );
+  const git = (...args) => spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8' });
+  if (git('init', '-q').status !== 0 || git('add', '-A').status !== 0) {
+    err('non-pnpm packageManager fixture: git init failed');
+  }
+  writeExec(bin, 'corepack', `printf '%s\\n' "$*" >> '${log.replace(/'/g, `'\\''`)}'; exit 0`);
+  const result = runBootstrap({ home, cwd: repo, pathDir: bin });
+  const out = `${result.stderr}${result.stdout}`;
+  if (result.status === 0 || !/pnpm is required/.test(out)) {
+    err(
+      `setup-cloud-environment.sh must not treat Yarn or incidental packageManager text as a pnpm pin (got ${result.status}: ${out})`,
+    );
+  }
+  if (readFileSync(log, 'utf8').trim() !== '') {
+    err(`setup-cloud-environment.sh must not enable Corepack for a non-pnpm packageManager (got: ${readFileSync(log, 'utf8')})`);
+  }
+} finally {
+  rmSync(notPnpmDir, { recursive: true, force: true });
+}
+
+// Corepack's shim uses a default release at a directory with no packageManager. A nested pin must
+// not make the repo root run that default, and a nested install must run in the nested directory.
+function writeCorepackPnpm(bin, pnpmLog) {
+  const log = `${pnpmLog.replace(/'/g, `'\\''`)}`;
+  writeExec(
+    bin,
+    'corepack',
+    `prev=""
+for a in "$@"; do
+  if [ "$prev" = "--install-directory" ]; then
+    mkdir -p "$a"
+    printf '%s\\n' '#!/bin/sh
+printf "%s %s\\n" "$PWD" "$*" >> '"'"'${log}'"'"'
+exit 0' > "$a/pnpm"
+    chmod +x "$a/pnpm"
+    exit 0
+  fi
+  prev=$a
+done
+echo 'corepack enable missed --install-directory' >&2
+exit 1`,
+  );
+}
+
+const corepackDefaultDir = mkdtempSync(join(tmpdir(), 'safe-chain-corepack-default-'));
+try {
+  const home = join(corepackDefaultDir, 'home');
+  const repo = join(corepackDefaultDir, 'repo');
+  const bin = join(corepackDefaultDir, 'bin');
+  const pnpmLog = join(corepackDefaultDir, 'pnpm.log');
+  mkdirSync(home, { recursive: true });
+  mkdirSync(join(repo, 'mmm'), { recursive: true });
+  mkdirSync(bin);
+  writeFileSync(pnpmLog, '');
+  writeFileSync(join(repo, 'pnpm-lock.yaml'), '');
+  writeFileSync(join(repo, 'package.json'), JSON.stringify({ name: 'root' }));
+  writeFileSync(join(repo, 'mmm/pnpm-lock.yaml'), '');
+  writeFileSync(
+    join(repo, 'mmm/package.json'),
+    JSON.stringify({ name: 'mmm', packageManager: PNPM_PIN }),
+  );
+  const git = (...args) => spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8' });
+  if (git('init', '-q').status !== 0 || git('add', '-A').status !== 0) {
+    err('corepack default fixture: git init failed');
+  }
+  writeCorepackPnpm(bin, pnpmLog);
+  writeFakeInstaller(bin);
+  const result = runBootstrap({ home, cwd: repo, pathDir: bin });
+  const out = `${result.stderr}${result.stdout}`;
+  const calls = readFileSync(pnpmLog, 'utf8');
+  if (result.status === 0 || !/pnpm is required/.test(out)) {
+    err(
+      `setup-cloud-environment.sh must not enable Corepack for a root lock with no packageManager (got ${result.status}: ${out})`,
+    );
+  }
+  if (calls.trim() !== '' || existsSync(join(home, '.safe-chain/bin/pnpm'))) {
+    err(`setup-cloud-environment.sh must not install or run Corepack pnpm when a lockfile has no pin (got: ${calls})`);
+  }
+} finally {
+  rmSync(corepackDefaultDir, { recursive: true, force: true });
+}
+
+const corepackNestedDir = mkdtempSync(join(tmpdir(), 'safe-chain-corepack-nested-'));
+try {
+  const home = join(corepackNestedDir, 'home');
+  const repo = join(corepackNestedDir, 'repo');
+  const bin = join(corepackNestedDir, 'bin');
+  const pnpmLog = join(corepackNestedDir, 'pnpm.log');
+  mkdirSync(home, { recursive: true });
+  mkdirSync(join(repo, 'mmm'), { recursive: true });
+  mkdirSync(bin);
+  writeFileSync(pnpmLog, '');
+  writeFileSync(join(repo, 'mmm/pnpm-lock.yaml'), '');
+  writeFileSync(
+    join(repo, 'mmm/package.json'),
+    JSON.stringify({ name: 'mmm', packageManager: PNPM_PIN }),
+  );
+  const git = (...args) => spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8' });
+  if (git('init', '-q').status !== 0 || git('add', '-A').status !== 0) {
+    err('corepack nested fixture: git init failed');
+  }
+  writeCorepackPnpm(bin, pnpmLog);
+  writeFakeInstaller(bin);
+  const result = runBootstrap({ home, cwd: repo, pathDir: bin });
+  const out = `${result.stderr}${result.stdout}`;
+  const calls = readFileSync(pnpmLog, 'utf8');
+  if (result.status !== 0) {
+    err(`setup-cloud-environment.sh must install a nested pnpm root from its own directory (got ${result.status}: ${out})`);
+  }
+  const nested = join(repo, 'mmm');
+  if (!calls.includes(`${nested} safe-chain-verify`) || !calls.includes(`${nested} install --frozen-lockfile`)) {
+    err(`setup-cloud-environment.sh must run pnpm inside the directory that declares packageManager (got: ${calls})`);
+  }
+  if (calls.split('\n').some((line) => line.startsWith(`${repo} `))) {
+    err(`setup-cloud-environment.sh must not run pnpm at the repo root when the pin is nested (got: ${calls})`);
+  }
+} finally {
+  rmSync(corepackNestedDir, { recursive: true, force: true });
+}
+
+// A pnpm left in ~/.safe-chain/bin by an earlier Corepack enable stays on PATH. It is still
+// Corepack's shim, so a lockfile with no hashed pin must fail closed and must not run pnpm.
+const persistedShimDir = mkdtempSync(join(tmpdir(), 'safe-chain-persisted-shim-'));
+try {
+  const home = join(persistedShimDir, 'home');
+  const repo = join(persistedShimDir, 'repo');
+  const bin = join(home, '.safe-chain/bin');
+  const pnpmLog = join(persistedShimDir, 'pnpm.log');
+  mkdirSync(repo, { recursive: true });
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(pnpmLog, '');
+  writeFileSync(join(repo, 'pnpm-lock.yaml'), '');
+  writeFileSync(join(repo, 'package.json'), JSON.stringify({ name: 'root' }));
+  const git = (...args) => spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8' });
+  if (git('init', '-q').status !== 0 || git('add', '-A').status !== 0) {
+    err('persisted corepack shim fixture: git init failed');
+  }
+  writeLoggingTool(bin, 'pnpm', pnpmLog);
+  writeFakeInstaller(bin);
+  const result = runBootstrap({ home, cwd: repo, pathDir: bin });
+  const out = `${result.stderr}${result.stdout}`;
+  const calls = readFileSync(pnpmLog, 'utf8');
+  if (result.status === 0 || !/no packageManager/.test(out)) {
+    err(
+      `setup-cloud-environment.sh must refuse a persisted Corepack pnpm when no hashed pin applies (got ${result.status}: ${out})`,
+    );
+  }
+  if (calls.trim() !== '') {
+    err(`setup-cloud-environment.sh must not run a persisted Corepack pnpm before that refusal (got: ${calls})`);
+  }
+} finally {
+  rmSync(persistedShimDir, { recursive: true, force: true });
+}
+
+const persistedShimPinnedDir = mkdtempSync(join(tmpdir(), 'safe-chain-persisted-shim-pinned-'));
+try {
+  const home = join(persistedShimPinnedDir, 'home');
+  const repo = join(persistedShimPinnedDir, 'repo');
+  const bin = join(home, '.safe-chain/bin');
+  const pnpmLog = join(persistedShimPinnedDir, 'pnpm.log');
+  mkdirSync(repo, { recursive: true });
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(pnpmLog, '');
+  writeFileSync(join(repo, 'pnpm-lock.yaml'), '');
+  writeFileSync(join(repo, 'package.json'), JSON.stringify({ name: 'root', packageManager: PNPM_PIN }));
+  const git = (...args) => spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8' });
+  if (git('init', '-q').status !== 0 || git('add', '-A').status !== 0) {
+    err('persisted corepack shim with pin fixture: git init failed');
+  }
+  writeLoggingTool(bin, 'pnpm', pnpmLog);
+  writeFakeInstaller(bin);
+  const result = runBootstrap({ home, cwd: repo, pathDir: bin });
+  const out = `${result.stderr}${result.stdout}`;
+  const calls = readFileSync(pnpmLog, 'utf8');
+  if (result.status !== 0 || !calls.includes('safe-chain-verify') || !calls.includes('install --frozen-lockfile')) {
+    err(
+      `setup-cloud-environment.sh must keep using a persisted Corepack pnpm when a hashed pin applies (got ${result.status}: ${calls}${out})`,
+    );
+  }
+} finally {
+  rmSync(persistedShimPinnedDir, { recursive: true, force: true });
 }
 
 // A pip-tools root has no lockfile the bootstrap can install from: it gets the shims and nothing else.

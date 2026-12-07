@@ -86,9 +86,15 @@ allowBuilds: {}
   `sfw npm install …`.
 - **Cloud environments — Safe Chain.** The bootstrap shims `npm`, `npx`, `pnpm`, and `pnpx`, runs
   `pnpm safe-chain-verify`, and installs with `pnpm install --frozen-lockfile`. If `pnpm` is missing
-  and `package.json` has `packageManager`, the bootstrap enables Corepack's `pnpm` shim into
-  `~/.safe-chain/bin` (`--install-directory`) so it does not EACCES on the javascript-node image's
-  root-owned `/usr/local/bin`.
+  and every discovered `pnpm-lock.yaml` directory inherits a top-level `packageManager` of
+  `pnpm@<version>+sha512.<hash>` from that directory or an ancestor, the bootstrap enables Corepack's
+  `pnpm` shim into `~/.safe-chain/bin` (`--install-directory`) so it does not EACCES on the
+  javascript-node image's root-owned `/usr/local/bin`. If any lockfile directory does not inherit
+  that pin, the bootstrap fails closed and does not enable Corepack. A Yarn or npm value, a pin
+  with no hash, or the same text outside that field does not count. Each pnpm command, including
+  `pnpm safe-chain-verify`, runs in that lockfile's directory. If the pnpm that would run is that
+  shim, including one left on PATH by an earlier run, a lockfile whose directory and ancestors have
+  no such pin fails closed. Corepack would otherwise select a default release.
 - **Dev Container image** for a new `devcontainer.json`:
   `mcr.microsoft.com/devcontainers/javascript-node`. The lineage is the Node major plus OS family
   (`24-trixie`).

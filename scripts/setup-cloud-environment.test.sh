@@ -1,0 +1,362 @@
+#!/usr/bin/env bash
+# Offline checks for the Safe Chain bootstrap helpers. No network.
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+# shellcheck source=../skills/security/defense-in-depth/scripts/setup-cloud-environment.sh
+source "$root/skills/security/defense-in-depth/scripts/setup-cloud-environment.sh"
+
+fail() {
+  printf 'FAIL: %s\n' "$*" >&2
+  exit 1
+}
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+write_exec() {
+  mkdir -p "$(dirname "$1")"
+  printf '%s\n' "$2" > "$1"
+  chmod +x "$1"
+}
+
+# --- python stub -----------------------------------------------------------
+
+SAFE_CHAIN_SHIMS="$tmp/stub-shims"
+mkdir -p "$SAFE_CHAIN_SHIMS" "$tmp/stub-bin"
+write_exec "$SAFE_CHAIN_SHIMS/python3" '#!/bin/sh
+printf x > "$POISON_MARKER"
+exit 99'
+write_exec "$tmp/stub-bin/python3" '#!/bin/sh
+printf "%s\n" "$*" > "$FAKE_PYTHON_LOG"
+exit 0'
+mkdir -p "$tmp/stub-sys"
+ln -s "$(command -v bash)" "$tmp/stub-sys/bash"
+render_python_stub python3 > "$tmp/python3-stub"
+chmod +x "$tmp/python3-stub"
+
+POISON_MARKER="$tmp/poison-ran"
+export POISON_MARKER
+
+run_stub() {
+  local path="${STUB_PATH:-$SAFE_CHAIN_SHIMS:$tmp/stub-bin:/usr/bin:/bin}"
+  FAKE_PYTHON_LOG="$tmp/python.log" PATH="$path" "$tmp/python3-stub" "$@"
+}
+
+assert_blocked() {
+  rm -f "$tmp/python.log" "$POISON_MARKER"
+  local status=0 err
+  err=$(run_stub "$@" 2>&1 >/dev/null) || status=$?
+  if [[ "$status" -eq 0 ]]; then
+    fail "expected block: python3 $*"
+  fi
+  if [[ -f "$tmp/python.log" ]]; then
+    fail "real python ran for blocked command: python3 $*"
+  fi
+  if [[ -f "$POISON_MARKER" ]]; then
+    fail "poison shim ran for blocked command: python3 $*"
+  fi
+  [[ "$err" == *"Safe Chain is not set up, so python3 -m "* ]] \
+    || fail "blocked stderr for [$*]: [$err]"
+}
+
+assert_allowed() {
+  rm -f "$tmp/python.log"
+  run_stub "$@" || fail "expected allow: python3 $*"
+  [[ -f "$tmp/python.log" ]] || fail "real python did not run: python3 $*"
+  local got want
+  got=$(cat "$tmp/python.log")
+  want="$*"
+  [[ "$got" == "$want" ]] || fail "args for [$*]: got [$got] want [$want]"
+}
+
+assert_blocked -Impip
+assert_blocked -BW ignore -m pip
+assert_blocked --check-hash-based-pycs default -m pip
+assert_blocked -m pip
+assert_blocked -m pip3
+assert_blocked -m pipx
+assert_blocked -m uv
+assert_blocked -m poetry
+assert_blocked -m pdm
+assert_blocked -m pip.__main__
+assert_blocked -m runpy pip
+assert_blocked -m runpy pip.__main__
+assert_blocked -m runpy pipx
+assert_blocked -m runpy uv
+assert_blocked -m runpy poetry
+assert_blocked -m runpy pdm
+assert_blocked -m runpy runpy pip
+
+assert_allowed -Xfoo=m pip.py
+assert_allowed -Wignore::m pip.py
+assert_allowed -c'import random' pip
+assert_allowed -c'print(1)' -m pip
+assert_allowed - -m pip
+assert_allowed -- -m pip
+assert_allowed -m venv -m pip
+assert_allowed -m pipdeptree
+assert_allowed script.py -m pip
+assert_allowed -m runpy venv
+
+# Shim directory first, with a trailing slash, must still reach the real interpreter.
+# stub-sys holds bash for the shebang and does not hold python3.
+STUB_PATH="$SAFE_CHAIN_SHIMS/:$tmp/stub-bin:$tmp/stub-sys" assert_allowed -c 'print(1)'
+# An interpreter that exists only inside the shim directory is not a real interpreter.
+# The poison shim must not run, and the stub must say the real interpreter is missing.
+rm -f "$POISON_MARKER"
+STUB_PATH="$SAFE_CHAIN_SHIMS:$tmp/stub-sys"
+shim_only_status=0
+shim_only_err=$(run_stub -c 'print(1)' 2>&1 >/dev/null) || shim_only_status=$?
+if [[ "$shim_only_status" -eq 0 ]]; then
+  fail "python3 only inside the shim directory was accepted"
+fi
+if [[ -f "$POISON_MARKER" ]]; then
+  fail "poison python3 ran when the shim directory was the only interpreter on PATH"
+fi
+[[ "$shim_only_err" == *"could not find python3 outside the Safe Chain shims"* ]] \
+  || fail "shim-only stderr: [$shim_only_err]"
+unset STUB_PATH
+
+# --- real_tool -------------------------------------------------------------
+
+shims="$tmp/rt/shims"
+bin="$tmp/rt/bin"
+other="$tmp/rt/other"
+mkdir -p "$shims" "$bin" "$other"
+write_exec "$shims/pnpm" '#!/bin/sh
+exit 0'
+write_exec "$bin/pnpm" '#!/bin/sh
+exit 0'
+SAFE_CHAIN_SHIMS="$shims"
+
+expect_tool() {
+  local path="$1"
+  local label="$2"
+  if ! PATH="$path" real_tool pnpm; then
+    fail "real_tool rejected pnpm ($label)"
+  fi
+}
+
+expect_tool "$shims:$bin" "shims first"
+expect_tool "$other:$shims:$bin" "shims middle"
+expect_tool "$bin:$shims" "shims last"
+expect_tool "$shims/:$bin" "trailing slash first"
+expect_tool "$bin:$shims/" "trailing slash last"
+expect_tool "$shims:$shims/:$bin" "both shim forms before the real tool"
+expect_tool ":$shims:$bin" "empty PATH entry then shims"
+
+if PATH="$shims" real_tool pnpm; then
+  fail "shim-only PATH was accepted"
+fi
+if PATH="$shims/" real_tool pnpm; then
+  fail "trailing-slash shim-only PATH was accepted"
+fi
+if PATH="$shims:$shims/" real_tool pnpm; then
+  fail "PATH of only shim entries was accepted"
+fi
+if PATH="" real_tool pnpm; then
+  fail "an empty PATH was accepted"
+fi
+
+# Stripping every PATH entry must not fall through to ./pnpm in the checkout.
+cwd_tool="$tmp/rt/cwd"
+mkdir -p "$cwd_tool"
+write_exec "$cwd_tool/pnpm" '#!/bin/sh
+printf x > "$PWD_RAN"
+exit 0'
+(
+  cd "$cwd_tool"
+  PWD_RAN="$tmp/rt/pwd-ran"
+  rm -f "$PWD_RAN"
+  if PATH="$shims" real_tool pnpm; then
+    fail "shim-only PATH accepted ./pnpm"
+  fi
+  if [[ -f "$PWD_RAN" ]]; then
+    fail "shim-only PATH ran ./pnpm"
+  fi
+  # An exported function and a builtin are not installed tools.
+  pnpm() { printf x > "$tmp/rt/function-ran"; }
+  export -f pnpm
+  rm -f "$tmp/rt/function-ran"
+  if PATH="$bin" real_tool pnpm; then
+    :
+  else
+    fail "real pnpm was hidden by an exported function"
+  fi
+  if [[ -f "$tmp/rt/function-ran" ]]; then
+    fail "real_tool invoked the pnpm function"
+  fi
+  if PATH="$bin" real_tool '['; then
+    fail "real_tool accepted the [ builtin"
+  fi
+  if PATH="$other" real_tool pnpm; then
+    fail "an exported pnpm function was accepted as an installed pnpm"
+  fi
+)
+
+expect_tool "$shims//:$bin" "double slash"
+expect_tool "$shims/.:$bin" "dot segment"
+expect_tool "$shims/../bin" "parent of the shim directory"
+ln -s "$shims" "$tmp/rt/shim-link"
+if PATH="$tmp/rt/shim-link" real_tool pnpm; then
+  fail "a symlink to the shim directory was accepted"
+fi
+expect_tool "$tmp/rt/shim-link:$bin" "symlink to the shim directory before the real tool"
+ln -s "$bin" "$tmp/rt/bin-link"
+expect_tool "$tmp/rt/bin-link" "symlink to the real tool directory"
+(
+  cd "$shims"
+  expect_tool ".:$bin" "relative dot while the working directory is the shim directory"
+  if PATH="." real_tool pnpm; then
+    fail "relative dot was accepted while the working directory is the shim directory"
+  fi
+  if PATH=":" real_tool pnpm; then
+    fail "an empty PATH entry was accepted while the working directory is the shim directory"
+  fi
+)
+slashy="${shims%/*}//${shims##*/}"
+SAFE_CHAIN_SHIMS="$slashy"
+if PATH="$shims" real_tool pnpm; then
+  fail "a shim path with a repeated slash was not recognized"
+fi
+expect_tool "$bin" "real tool when the shim path has a repeated slash"
+SAFE_CHAIN_SHIMS="$shims"
+
+# A longer directory whose path ends with the shim path must stay on PATH.
+decoy="$tmp/rt/prefix${shims}"
+mkdir -p "$decoy"
+write_exec "$decoy/poetry" '#!/bin/sh
+exit 0'
+write_exec "$shims/poetry" '#!/bin/sh
+exit 0'
+if ! PATH="$decoy:$shims" real_tool poetry; then
+  fail "a PATH entry that only ends with the shim path was removed"
+fi
+
+# command -v result under the shim directory is rejected even when the entry is not the directory itself.
+mkdir -p "$shims/extra"
+write_exec "$shims/extra/uv" '#!/bin/sh
+exit 0'
+if PATH="$shims/extra" real_tool uv; then
+  fail "a command inside the shim directory was accepted"
+fi
+
+# The shim path is not a glob. shim[s] must not remove a different directory named shims.
+glob_root="$tmp/rt/glob"
+mkdir -p "$glob_root/shims" "$glob_root/shim[s]"
+write_exec "$glob_root/shims/rg" '#!/bin/sh
+exit 0'
+write_exec "$glob_root/shim[s]/rg" '#!/bin/sh
+exit 0'
+SAFE_CHAIN_SHIMS="$glob_root/shim[s]"
+if ! PATH="$glob_root/shim[s]:$glob_root/shims" real_tool rg; then
+  fail "shim path was treated as a glob and hid the real command"
+fi
+if PATH="$glob_root/shim[s]" real_tool rg; then
+  fail "literal shim directory with a glob character was accepted"
+fi
+
+# --- find_files and first_lock --------------------------------------------
+
+repo="$tmp/repo"
+mkdir -p "$repo/aaa" "$repo/mmm" "$repo/packages/web" "$repo/zzz"
+printf 'lock\n' > "$repo/aaa/pnpm-lock.yaml"
+printf 'lock\n' > "$repo/mmm/pnpm-lock.yaml"
+printf 'lock\n' > "$repo/pnpm-lock.yaml"
+printf 'lock\n' > "$repo/packages/web/uv.lock"
+printf 'lock\n' > "$repo/packages/web/poetry.lock"
+printf 'lock\n' > "$repo/zzz/pnpm-lock.yaml"
+printf 'lock\n' > "$repo/aaa/poetry.lock"
+printf '%s\n' '{"name":"aaa"}' > "$repo/aaa/package.json"
+pnpm_pin='pnpm@11.3.0+sha512.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+printf '%s\n' "{\"name\":\"mmm\",\"packageManager\":\"${pnpm_pin}\"}" > "$repo/mmm/package.json"
+printf '%s\n' '{"name":"root"}' > "$repo/package.json"
+
+git -C "$repo" init -q
+git -C "$repo" add \
+  aaa/pnpm-lock.yaml aaa/package.json \
+  mmm/pnpm-lock.yaml mmm/package.json \
+  pnpm-lock.yaml package.json \
+  packages/web/uv.lock packages/web/poetry.lock
+
+(
+  cd "$repo"
+  pnpm_found=$(find_files pnpm-lock.yaml | sort)
+  [[ "$pnpm_found" == $'aaa/pnpm-lock.yaml\nmmm/pnpm-lock.yaml\npnpm-lock.yaml' ]] \
+    || fail "find_files pnpm-lock.yaml: [$pnpm_found]"
+  if find_files pnpm-lock.yaml | grep -qx 'zzz/pnpm-lock.yaml'; then
+    fail "find_files listed an untracked pnpm-lock.yaml"
+  fi
+  poetry_found=$(find_files poetry.lock)
+  [[ "$poetry_found" == "packages/web/poetry.lock" ]] || fail "find_files poetry.lock: [$poetry_found]"
+
+  collect_lockfiles
+  got=$(first_lock pnpm-lock.yaml)
+  [[ "$got" == "pnpm-lock.yaml" ]] || fail "first_lock should prefer the root pnpm-lock.yaml, got [$got]"
+  got=$(first_lock uv.lock)
+  [[ "$got" == "packages/web/uv.lock" ]] || fail "first_lock uv.lock got [$got]"
+  if pnpm_package_manager_declared; then
+    fail "a pin on one pnpm lockfile must not cover the root or a sibling"
+  fi
+  package_manager_applies mmm \
+    || fail "packageManager in mmm should apply to mmm"
+  if package_manager_applies . || package_manager_applies aaa; then
+    fail "a nested packageManager must not apply to the repo root or to aaa"
+  fi
+  printf '%s\n' '{"name":"mmm","description":"see \"packageManager\" docs"}' > mmm/package.json
+  if package_manager_applies mmm; then
+    fail "packageManager text outside the field was accepted"
+  fi
+  printf '%s\n' '{"name":"mmm","packageManager":"yarn@4.9.0+sha512.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}' > mmm/package.json
+  if package_manager_applies mmm; then
+    fail "a Yarn packageManager was accepted for pnpm"
+  fi
+  printf '%s\n' '{"name":"mmm","packageManager":"pnpm@11.3.0"}' > mmm/package.json
+  if package_manager_applies mmm; then
+    fail "a pnpm pin with no integrity hash was accepted"
+  fi
+  printf '%s\n' '{"name":"mmm","packageManager":"pnpm@11.3.0+sha512.aaa="}' > mmm/package.json
+  package_manager_applies mmm \
+    || fail "a pnpm pin with a padded sha512 hash was rejected"
+  printf '%s\n' "{\"name\":\"mmm\",\"packageManager\":\"${pnpm_pin}\"}" > mmm/package.json
+  printf '%s\n' "{\"name\":\"root\",\"packageManager\":\"${pnpm_pin}\"}" > package.json
+  package_manager_applies aaa \
+    || fail "a root packageManager should apply to a nested lockfile directory"
+  package_manager_applies . \
+    || fail "a root packageManager should apply at the repo root"
+  pnpm_package_manager_declared \
+    || fail "every pnpm lockfile inherits a pin, so Corepack may be enabled"
+)
+
+# No root lockfile: first_lock returns the first nested match, and a later directory still counts.
+nested="$tmp/nested"
+mkdir -p "$nested/aaa" "$nested/mmm"
+printf 'lock\n' > "$nested/aaa/pnpm-lock.yaml"
+printf 'lock\n' > "$nested/mmm/pnpm-lock.yaml"
+printf '%s\n' '{"name":"aaa"}' > "$nested/aaa/package.json"
+printf '%s\n' "{\"name\":\"mmm\",\"packageManager\":\"${pnpm_pin}\"}" > "$nested/mmm/package.json"
+git -C "$nested" init -q
+git -C "$nested" add -A
+(
+  cd "$nested"
+  collect_lockfiles
+  got=$(first_lock pnpm-lock.yaml)
+  [[ "$got" == "aaa/pnpm-lock.yaml" ]] || fail "first_lock without a root lock got [$got]"
+  if pnpm_package_manager_declared; then
+    fail "a pin on mmm must not cover the aaa lockfile"
+  fi
+  printf '%s\n' '{"name":"mmm"}' > mmm/package.json
+  if pnpm_package_manager_declared; then
+    fail "packageManager was reported when no lockfile directory declares it"
+  fi
+  printf '%s\n' "{\"name\":\"aaa\",\"packageManager\":\"${pnpm_pin}\"}" > aaa/package.json
+  if pnpm_package_manager_declared; then
+    fail "a pin on aaa must not cover the mmm lockfile"
+  fi
+  printf '%s\n' "{\"name\":\"mmm\",\"packageManager\":\"${pnpm_pin}\"}" > mmm/package.json
+  pnpm_package_manager_declared \
+    || fail "every pnpm lockfile has a pin, so Corepack may be enabled"
+)
+
+printf 'ok: setup-cloud-environment helpers\n'
