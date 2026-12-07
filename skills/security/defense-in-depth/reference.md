@@ -198,12 +198,12 @@ Codespaces and Cursor still invoke `bash ./scripts/setup-cloud-environment.sh` d
 Leave `postCreateCommand`, `install`, and the hook `command` as those invocations — do not wrap
 them in `bash -i`, `source ~/.bashrc`, or `source "$NVM_DIR/nvm.sh"`. A fresh Codespace runs a
 non-interactive shell, so those only help an already-open terminal (`source ~/.bashrc` after a
-one-off run). If `pnpm` is missing, the script enables Corepack's `pnpm` shim into
-`~/.safe-chain/bin` (`--install-directory`) so it does not EACCES on the javascript-node image's
-root-owned `/usr/local/bin`. If `uv` or `poetry` is missing and `pipx` is on `PATH`, the script
-installs it with `pipx` into `~/.safe-chain/bin` once the shims are in place, so that install is
-protected too. It runs the pinned installer from `/` so an in-repo `.nvmrc` cannot make NVM's
-optional legacy scan return 3. The template snapshot is already 7-day-aged; refresh of
+one-off run). If `pnpm` is missing and any discovered `pnpm-lock.yaml` directory has `packageManager`
+in `package.json`, the script enables Corepack's `pnpm` shim into `~/.safe-chain/bin`
+(`--install-directory`) so it does not EACCES on the javascript-node image's root-owned
+`/usr/local/bin`. If `uv` or `poetry` is missing, the script fails closed. It does not install
+either tool with `pipx`. It runs the pinned installer from `/` so an in-repo `.nvmrc` cannot make
+NVM's optional legacy scan return 3. The template snapshot is already 7-day-aged; refresh of
 that pin later is `dependency-management`, not this item.
 
 The script's `PATH` export stays in its own process. Any follow-on package-manager command in the
@@ -218,8 +218,8 @@ files, so the script also appends the shim `PATH` to `CLAUDE_ENV_FILE`, which Cl
 every Bash command. A failed SessionStart hook does not stop the session, so the script writes that
 line before anything can fail and seeds `~/.safe-chain/shims` with stubs for `npm`, `npx`, `pnpm`,
 `pnpx`, `pip`, `pip3`, `pipx`, `uv`, `uvx`, `poetry`, and `pdm` that exit 1, and with `python` /
-`python3` stubs that run Python but refuse a package manager run as a module (`python -m pip`),
-until Safe Chain's `setup-ci` replaces them: a failed bootstrap leaves package
+`python3` stubs that run Python but refuse `python -m` and `python3 -m` for `pip`, `pip3`, `pipx`,
+`uv`, `poetry`, and `pdm`, until Safe Chain's `setup-ci` replaces them: a failed bootstrap leaves package
 installs blocked, not unprotected. The hook script must not append `PATH` itself after the bootstrap
 returns — that write would be skipped when the bootstrap fails. A session with several
 repositories loads no repo hooks, so run Claude Code sessions on this repo alone. `CLAUDE.md`

@@ -123,7 +123,7 @@ poetry config --local installer.only-binary :all:
 - **Cloud environments — Safe Chain.** The bootstrap shims `pip`, `pip3`, `pipx`, `uv`, `uvx`,
   `poetry`, `pdm`, `python`, and `python3`, then installs every `uv.lock` root with
   `uv sync --locked` and every `poetry.lock` root with `poetry sync`. When `uv` or `poetry` is not
-  on `PATH` and `pipx` is, the bootstrap installs it with `pipx` through the shim. A pip-tools root
+  on `PATH`, the bootstrap fails closed and does not install it. A pip-tools root
   gets the shims and no install: create its virtual environment and install through the `pip` shim.
 - **Dev Container image** for a new `devcontainer.json`: `mcr.microsoft.com/devcontainers/python`.
   The lineage is the Python minor plus OS family (for example `3.13-bookworm`).

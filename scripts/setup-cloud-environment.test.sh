@@ -1,0 +1,235 @@
+#!/usr/bin/env bash
+# Offline checks for the Safe Chain bootstrap helpers. No network.
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+# shellcheck source=../skills/security/defense-in-depth/scripts/setup-cloud-environment.sh
+source "$root/skills/security/defense-in-depth/scripts/setup-cloud-environment.sh"
+
+fail() {
+  printf 'FAIL: %s\n' "$*" >&2
+  exit 1
+}
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+write_exec() {
+  mkdir -p "$(dirname "$1")"
+  printf '%s\n' "$2" > "$1"
+  chmod +x "$1"
+}
+
+# --- python stub -----------------------------------------------------------
+
+SAFE_CHAIN_SHIMS="$tmp/stub-shims"
+mkdir -p "$SAFE_CHAIN_SHIMS" "$tmp/stub-bin"
+write_exec "$SAFE_CHAIN_SHIMS/python3" '#!/bin/sh
+echo poison >&2
+exit 99'
+write_exec "$tmp/stub-bin/python3" '#!/bin/sh
+printf "%s\n" "$*" > "$FAKE_PYTHON_LOG"
+exit 0'
+mkdir -p "$tmp/stub-sys"
+ln -s "$(command -v bash)" "$tmp/stub-sys/bash"
+render_python_stub python3 > "$tmp/python3-stub"
+chmod +x "$tmp/python3-stub"
+
+run_stub() {
+  local path="${STUB_PATH:-$SAFE_CHAIN_SHIMS:$tmp/stub-bin:/usr/bin:/bin}"
+  FAKE_PYTHON_LOG="$tmp/python.log" PATH="$path" "$tmp/python3-stub" "$@"
+}
+
+assert_blocked() {
+  rm -f "$tmp/python.log"
+  local status=0
+  run_stub "$@" >/dev/null 2>&1 || status=$?
+  if [[ "$status" -eq 0 ]]; then
+    fail "expected block: python3 $*"
+  fi
+  if [[ -f "$tmp/python.log" ]]; then
+    fail "real python ran for blocked command: python3 $*"
+  fi
+}
+
+assert_allowed() {
+  rm -f "$tmp/python.log"
+  run_stub "$@" || fail "expected allow: python3 $*"
+  [[ -f "$tmp/python.log" ]] || fail "real python did not run: python3 $*"
+  local got want
+  got=$(cat "$tmp/python.log")
+  want="$*"
+  [[ "$got" == "$want" ]] || fail "args for [$*]: got [$got] want [$want]"
+}
+
+assert_blocked -Impip
+assert_blocked -BW ignore -m pip
+assert_blocked --check-hash-based-pycs default -m pip
+assert_blocked -m pip
+assert_blocked -m pip3
+assert_blocked -m pipx
+assert_blocked -m uv
+assert_blocked -m poetry
+assert_blocked -m pdm
+assert_blocked -m pip.__main__
+
+assert_allowed -Xfoo=m pip.py
+assert_allowed -Wignore::m pip.py
+assert_allowed -c'import random' pip
+assert_allowed -c'print(1)' -m pip
+assert_allowed - -m pip
+assert_allowed -- -m pip
+assert_allowed -m venv -m pip
+assert_allowed -m pipdeptree
+assert_allowed script.py -m pip
+
+# Shim directory first, with a trailing slash, must still reach the real interpreter.
+# stub-sys holds bash for the shebang and does not hold python3.
+STUB_PATH="$SAFE_CHAIN_SHIMS/:$tmp/stub-bin:$tmp/stub-sys" assert_allowed -c 'print(1)'
+# An interpreter that exists only inside the shim directory is not a real interpreter.
+STUB_PATH="$SAFE_CHAIN_SHIMS:$tmp/stub-sys"
+if run_stub -c 'print(1)' >/dev/null 2>&1; then
+  fail "python3 only inside the shim directory was accepted"
+fi
+unset STUB_PATH
+
+# --- real_tool -------------------------------------------------------------
+
+shims="$tmp/rt/shims"
+bin="$tmp/rt/bin"
+other="$tmp/rt/other"
+mkdir -p "$shims" "$bin" "$other"
+write_exec "$shims/pnpm" '#!/bin/sh
+exit 0'
+write_exec "$bin/pnpm" '#!/bin/sh
+exit 0'
+SAFE_CHAIN_SHIMS="$shims"
+
+expect_tool() {
+  local path="$1"
+  local label="$2"
+  if ! PATH="$path" real_tool pnpm; then
+    fail "real_tool rejected pnpm ($label)"
+  fi
+}
+
+expect_tool "$shims:$bin" "shims first"
+expect_tool "$other:$shims:$bin" "shims middle"
+expect_tool "$bin:$shims" "shims last"
+expect_tool "$shims/:$bin" "trailing slash first"
+expect_tool "$bin:$shims/" "trailing slash last"
+expect_tool "$shims:$shims/:$bin" "both shim forms before the real tool"
+expect_tool ":$shims:$bin" "empty PATH entry then shims"
+
+if PATH="$shims" real_tool pnpm; then
+  fail "shim-only PATH was accepted"
+fi
+if PATH="$shims/" real_tool pnpm; then
+  fail "trailing-slash shim-only PATH was accepted"
+fi
+if PATH="$shims:$shims/" real_tool pnpm; then
+  fail "PATH of only shim entries was accepted"
+fi
+
+# A longer directory whose path ends with the shim path must stay on PATH.
+decoy="$tmp/rt/prefix${shims}"
+mkdir -p "$decoy"
+write_exec "$decoy/poetry" '#!/bin/sh
+exit 0'
+write_exec "$shims/poetry" '#!/bin/sh
+exit 0'
+if ! PATH="$decoy:$shims" real_tool poetry; then
+  fail "a PATH entry that only ends with the shim path was removed"
+fi
+
+# command -v result under the shim directory is rejected even when the entry is not the directory itself.
+mkdir -p "$shims/extra"
+write_exec "$shims/extra/uv" '#!/bin/sh
+exit 0'
+if PATH="$shims/extra" real_tool uv; then
+  fail "a command inside the shim directory was accepted"
+fi
+
+# The shim path is not a glob. shim[s] must not remove a different directory named shims.
+glob_root="$tmp/rt/glob"
+mkdir -p "$glob_root/shims" "$glob_root/shim[s]"
+write_exec "$glob_root/shims/rg" '#!/bin/sh
+exit 0'
+write_exec "$glob_root/shim[s]/rg" '#!/bin/sh
+exit 0'
+SAFE_CHAIN_SHIMS="$glob_root/shim[s]"
+if ! PATH="$glob_root/shim[s]:$glob_root/shims" real_tool rg; then
+  fail "shim path was treated as a glob and hid the real command"
+fi
+if PATH="$glob_root/shim[s]" real_tool rg; then
+  fail "literal shim directory with a glob character was accepted"
+fi
+
+# --- find_files and first_lock --------------------------------------------
+
+repo="$tmp/repo"
+mkdir -p "$repo/aaa" "$repo/mmm" "$repo/packages/web" "$repo/zzz"
+printf 'lock\n' > "$repo/aaa/pnpm-lock.yaml"
+printf 'lock\n' > "$repo/mmm/pnpm-lock.yaml"
+printf 'lock\n' > "$repo/pnpm-lock.yaml"
+printf 'lock\n' > "$repo/packages/web/uv.lock"
+printf 'lock\n' > "$repo/packages/web/poetry.lock"
+printf 'lock\n' > "$repo/zzz/pnpm-lock.yaml"
+printf 'lock\n' > "$repo/aaa/poetry.lock"
+printf '%s\n' '{"name":"aaa"}' > "$repo/aaa/package.json"
+printf '%s\n' '{"name":"mmm","packageManager":"pnpm@11.3.0"}' > "$repo/mmm/package.json"
+printf '%s\n' '{"name":"root"}' > "$repo/package.json"
+
+git -C "$repo" init -q
+git -C "$repo" add \
+  aaa/pnpm-lock.yaml aaa/package.json \
+  mmm/pnpm-lock.yaml mmm/package.json \
+  pnpm-lock.yaml package.json \
+  packages/web/uv.lock packages/web/poetry.lock
+
+(
+  cd "$repo"
+  pnpm_found=$(find_files pnpm-lock.yaml | sort)
+  [[ "$pnpm_found" == $'aaa/pnpm-lock.yaml\nmmm/pnpm-lock.yaml\npnpm-lock.yaml' ]] \
+    || fail "find_files pnpm-lock.yaml: [$pnpm_found]"
+  if find_files pnpm-lock.yaml | grep -qx 'zzz/pnpm-lock.yaml'; then
+    fail "find_files listed an untracked pnpm-lock.yaml"
+  fi
+  poetry_found=$(find_files poetry.lock)
+  [[ "$poetry_found" == "packages/web/poetry.lock" ]] || fail "find_files poetry.lock: [$poetry_found]"
+
+  collect_lockfiles
+  got=$(first_lock pnpm-lock.yaml)
+  [[ "$got" == "pnpm-lock.yaml" ]] || fail "first_lock should prefer the root pnpm-lock.yaml, got [$got]"
+  got=$(first_lock uv.lock)
+  [[ "$got" == "packages/web/uv.lock" ]] || fail "first_lock uv.lock got [$got]"
+  pnpm_package_manager_declared \
+    || fail "packageManager on a non-root lockfile was ignored"
+)
+
+# No root lockfile: first_lock returns the first nested match, and a later directory still counts.
+nested="$tmp/nested"
+mkdir -p "$nested/aaa" "$nested/mmm"
+printf 'lock\n' > "$nested/aaa/pnpm-lock.yaml"
+printf 'lock\n' > "$nested/mmm/pnpm-lock.yaml"
+printf '%s\n' '{"name":"aaa"}' > "$nested/aaa/package.json"
+printf '%s\n' '{"name":"mmm","packageManager":"pnpm@11.3.0"}' > "$nested/mmm/package.json"
+git -C "$nested" init -q
+git -C "$nested" add -A
+(
+  cd "$nested"
+  collect_lockfiles
+  got=$(first_lock pnpm-lock.yaml)
+  [[ "$got" == "aaa/pnpm-lock.yaml" ]] || fail "first_lock without a root lock got [$got]"
+  pnpm_package_manager_declared \
+    || fail "packageManager on the later nested lockfile was ignored"
+  printf '%s\n' '{"name":"mmm"}' > mmm/package.json
+  if pnpm_package_manager_declared; then
+    fail "packageManager was reported when no lockfile directory declares it"
+  fi
+  printf '%s\n' '{"name":"aaa","packageManager":"pnpm@11.3.0"}' > aaa/package.json
+  pnpm_package_manager_declared \
+    || fail "packageManager on the first nested lockfile was ignored"
+)
+
+printf 'ok: setup-cloud-environment helpers\n'

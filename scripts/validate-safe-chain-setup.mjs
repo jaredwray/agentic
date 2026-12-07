@@ -962,16 +962,31 @@ try {
     '-mpip install x',
     '-I -m pip install x',
     '-Im pip install x',
+    '-Impip install x',
+    '-BW ignore -m pip install x',
+    '--check-hash-based-pycs default -m pip install x',
     '-W ignore -m uv pip install x',
     '-m pip.__main__ install x',
     '-mpip._internal.cli.main install x',
+    '-m pip3 install x',
+    '-m pdm install x',
   ]) {
     const run = python(args);
     if (run.status === 0 || !/Safe Chain is not set up/.test(run.stderr)) {
       err(`a failed bootstrap must block "python3 ${args}" (got ${run.status}: ${run.stdout}${run.stderr})`);
     }
   }
-  for (const args of ['script.py -m pip', '-m venv .venv', '-m pipdeptree', '-c "import pip"']) {
+  for (const args of [
+    'script.py -m pip',
+    '-m venv .venv',
+    '-m pipdeptree',
+    '-c "import pip"',
+    "-Xfoo=m pip.py",
+    "-Wignore::m pip.py",
+    "-c'import random' pip",
+    "-c'print(1)' -m pip",
+    '- -m pip',
+  ]) {
     const run = python(args);
     if (run.status !== 0 || !run.stdout.startsWith('real python3 ')) {
       err(`a failed bootstrap must still run "python3 ${args}" (got ${run.status}: ${run.stdout}${run.stderr})`);
@@ -1049,8 +1064,7 @@ try {
   rmSync(polyglotDir, { recursive: true, force: true });
 }
 
-// A uv root on a machine without uv: fail closed without pipx; with pipx, install uv through it
-// only after the shims exist, into ~/.safe-chain/bin, which is already on the persisted PATH.
+// A uv root on a machine without uv fails closed. pipx must not fetch an unpinned uv.
 const pipxDir = mkdtempSync(join(tmpdir(), 'safe-chain-pipx-'));
 try {
   const home = join(pipxDir, 'home');
@@ -1066,24 +1080,76 @@ try {
   if (noUv.status === 0 || !/uv is required/.test(noUv.stderr)) {
     err(`setup-cloud-environment.sh must fail closed when uv.lock has no uv and no pipx (got ${noUv.status}: ${noUv.stderr || noUv.stdout})`);
   }
-  writeExec(
-    bin,
-    'pipx',
-    `[ -d "$HOME/.safe-chain/shims" ] || { echo "pipx ran before Safe Chain" >&2; exit 9; }
-printf 'pipx %s %s\\n' "$PIPX_BIN_DIR" "$*" >> '${log}'
-printf '#!/bin/sh\\nprintf "uv %%s\\\\n" "$*" >> "%s"\\n' '${log}' > "$PIPX_BIN_DIR/uv"
-chmod +x "$PIPX_BIN_DIR/uv"`,
-  );
+  writeExec(bin, 'pipx', `printf 'pipx %s\\n' "$*" >> '${log}'\nexit 0`);
   const withPipx = runBootstrap({ home, cwd: pipxDir, pathDir: bin, systemPath });
   const calls = readFileSync(log, 'utf8');
-  if (withPipx.status !== 0) {
-    err(`setup-cloud-environment.sh must install a missing uv with pipx (got ${withPipx.status}: ${withPipx.stderr || withPipx.stdout})`);
+  if (withPipx.status === 0 || !/uv is required/.test(`${withPipx.stderr}${withPipx.stdout}`)) {
+    err(
+      `setup-cloud-environment.sh must fail closed when uv is missing even if pipx is on PATH (got ${withPipx.status}: ${withPipx.stderr || withPipx.stdout})`,
+    );
   }
-  if (!calls.includes(`pipx ${home}/.safe-chain/bin install uv`) || !calls.includes('uv sync --locked')) {
-    err(`setup-cloud-environment.sh must pipx-install uv into ~/.safe-chain/bin, then sync (got: ${calls})`);
+  if (/pipx|install uv/.test(calls)) {
+    err(`setup-cloud-environment.sh must not pipx-install uv (got: ${calls})`);
   }
 } finally {
   rmSync(pipxDir, { recursive: true, force: true });
+}
+
+// packageManager on a later lockfile still enables Corepack. The alphabetically first lockfile does not.
+const nestedPmDir = mkdtempSync(join(tmpdir(), 'safe-chain-nested-pm-'));
+try {
+  const home = join(nestedPmDir, 'home');
+  const repo = join(nestedPmDir, 'repo');
+  const bin = join(nestedPmDir, 'bin');
+  mkdirSync(home, { recursive: true });
+  mkdirSync(join(repo, 'aaa'), { recursive: true });
+  mkdirSync(join(repo, 'mmm'), { recursive: true });
+  mkdirSync(bin);
+  writeFileSync(join(repo, 'aaa/pnpm-lock.yaml'), '');
+  writeFileSync(join(repo, 'aaa/package.json'), JSON.stringify({ name: 'aaa' }));
+  writeFileSync(join(repo, 'mmm/pnpm-lock.yaml'), '');
+  writeFileSync(
+    join(repo, 'mmm/package.json'),
+    JSON.stringify({ name: 'mmm', packageManager: 'pnpm@11.3.0' }),
+  );
+  writeFileSync(join(repo, 'pnpm-lock.yaml'), '');
+  writeFileSync(join(repo, 'package.json'), JSON.stringify({ name: 'root' }));
+  const git = (...args) => spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8' });
+  const init = git('init', '-q');
+  if (init.status !== 0) err(`nested packageManager fixture: git init failed: ${init.stderr}`);
+  const add = git('add', '-A');
+  if (add.status !== 0) err(`nested packageManager fixture: git add failed: ${add.stderr}`);
+  const log = join(nestedPmDir, 'corepack.log');
+  writeFileSync(log, '');
+  writeExec(
+    bin,
+    'corepack',
+    `printf '%s\\n' "$*" >> '${log.replace(/'/g, `'\\''`)}'
+prev=""
+for a in "$@"; do
+  if [ "$prev" = "--install-directory" ]; then
+    mkdir -p "$a"
+    exit 0
+  fi
+  prev=$a
+done
+exit 1`,
+  );
+  const result = runBootstrap({ home, cwd: repo, pathDir: bin });
+  const out = `${result.stderr}${result.stdout}`;
+  const logged = readFileSync(log, 'utf8');
+  if (!logged.includes('--install-directory') || !logged.includes('.safe-chain/bin') || !/\bpnpm\b/.test(logged)) {
+    err(
+      `setup-cloud-environment.sh must enable Corepack when a later lockfile declares packageManager (got: ${logged || out})`,
+    );
+  }
+  if (result.status === 0 || !/pnpm is required/.test(out)) {
+    err(
+      `setup-cloud-environment.sh must still require pnpm after Corepack from a non-first lockfile (got ${result.status}: ${out})`,
+    );
+  }
+} finally {
+  rmSync(nestedPmDir, { recursive: true, force: true });
 }
 
 // A pip-tools root has no lockfile the bootstrap can install from: it gets the shims and nothing else.
