@@ -61,7 +61,21 @@ normalize_dir() {
   fi
 }
 
-# True when a PATH entry is the shim directory, a path under it, or the same directory
+# True when the first directory is the second one or is physically below it.
+# Each .. is resolved by the kernel, so a path below a symlink to the directory,
+# or below a symlinked home, still reaches it.
+physically_within() {
+  local up="$1"
+  local dir="$2"
+  while [[ -d "$up" ]]; do
+    [[ "$up" -ef "$dir" ]] && return 0
+    [[ "$up" -ef "${up}/.." ]] && return 1
+    up="${up}/.."
+  done
+  return 1
+}
+
+# True when a PATH entry is the shim directory, a path under it, or either one
 # reached through a trailing slash, a dot segment, a symlink, or a relative entry.
 path_entry_is_shim() {
   local entry="$1"
@@ -75,10 +89,7 @@ path_entry_is_shim() {
   resolved=$(normalize_dir "$entry")
   dir_norm=$(normalize_dir "$dir")
   [[ "$resolved" == "$dir_norm" || "$resolved" == "$dir_norm"/* ]] && return 0
-  if [[ -e "$entry" && -e "$dir" && "$entry" -ef "$dir" ]]; then
-    return 0
-  fi
-  return 1
+  physically_within "$entry" "$dir"
 }
 
 # True when the resolved command lives in the shim directory or under it.
@@ -89,12 +100,15 @@ found_in_shims() {
   norm_found=$(normalize_dir "$found")
   norm_shims=$(normalize_dir "$shims")
   [[ "$norm_found" == "$norm_shims" || "$norm_found" == "$norm_shims"/* ]] && return 0
-  # The immediate parent only. A path that climbs out with .. is not inside the shim directory.
+  # The directory that holds the command. A path that climbs out with .. is not inside
+  # the shim directory. /name is in the root directory, and a bare name is in this one.
   parent="${found%/*}"
-  [[ -n "$parent" && "$parent" != "$found" ]] || parent="."
-  if [[ -d "$parent" && -d "$shims" && "$parent" -ef "$shims" ]]; then
-    return 0
+  if [[ "$parent" == "$found" ]]; then
+    parent="."
+  elif [[ -z "$parent" ]]; then
+    parent="/"
   fi
+  physically_within "$parent" "$shims" && return 0
   parent=$(normalize_dir "$parent")
   if [[ -d "$parent" && -d "$shims" && "$parent" -ef "$shims" ]]; then
     return 0
@@ -154,7 +168,9 @@ real_tool() {
 pnpm_is_corepack_shim() {
   local found
   found=$(command_outside_shims "$SAFE_CHAIN_SHIMS" pnpm) || return 1
-  [[ "$found" == "${SAFE_CHAIN_BIN}/pnpm" ]]
+  # Match the file, not the spelling. A symlink, an extra slash, or a dot
+  # segment still points at the Corepack shim.
+  [[ -e "${SAFE_CHAIN_BIN}/pnpm" && "$found" -ef "${SAFE_CHAIN_BIN}/pnpm" ]]
 }
 
 # Interpreter stub: run Python, but refuse a package manager invoked as a module.
@@ -168,7 +184,7 @@ render_python_stub() {
 #!/usr/bin/env bash
 set -euo pipefail
 shims=${shims_q}
-$(declare -f normalize_dir path_entry_is_shim path_without_shims found_in_shims command_outside_shims)
+$(declare -f normalize_dir physically_within path_entry_is_shim path_without_shims found_in_shims command_outside_shims)
 blocked() {
   echo "error: Safe Chain is not set up, so ${cmd} -m \$1 is blocked; run bash ./scripts/setup-cloud-environment.sh" >&2
   exit 1
@@ -176,6 +192,54 @@ blocked() {
 module_blocked() {
   case "\${1%%.*}" in
     pip|pip3|pipx|uv|poetry|pdm) blocked "\$1" ;;
+  esac
+}
+# Set the options of a standard-library module that runs the module or script named in
+# its own arguments. Fail for any other module.
+#   launcher_flags   short options that take no value
+#   launcher_values  short options that take a value
+#   launcher_long    long options, with = after each one that takes a value
+#   launcher_module_short, launcher_module_long  the option that makes the target a module
+#   launcher_command  the subcommand that comes before the options
+#   launcher_module_anywhere  set when any argument after the module option can be the module
+launcher_options() {
+  launcher_command=""
+  launcher_module_short="m"
+  launcher_module_long=""
+  launcher_module_anywhere=""
+  case "\$1" in
+    cProfile|profile|profiling.tracing|profiling.tracing.__main__|profiling.tracing.__init__)
+      launcher_flags="hm"
+      launcher_values="os"
+      launcher_long="help outfile= sort="
+      ;;
+    pdb)
+      # Python 3.13 reads -m anywhere on the command line, with the module attached or
+      # separate, and the last one wins. pdb also restarts a finished target, and a
+      # restarted runpy runs its next argument.
+      launcher_module_anywhere=1
+      launcher_flags="hm"
+      launcher_values="c"
+      launcher_long="help command="
+      ;;
+    trace)
+      # -m is --missing. Only --module makes the target a module.
+      launcher_module_short=""
+      launcher_module_long="module"
+      launcher_flags="hctlTrRmsg"
+      launcher_values="fC"
+      launcher_long="help version count trace listfuncs trackcalls report no-report missing summary timing module file= coverdir= ignore-module= ignore-dir="
+      ;;
+    profiling.sampling|profiling.sampling.__main__|profiling.sampling.cli)
+      launcher_command="run"
+      launcher_module_long="module"
+      launcher_flags="hma"
+      launcher_values="rdol"
+      launcher_long="help module live sampling-rate= duration= all-threads realtime-stats native no-gc opcodes async-aware subprocesses blocking mode= async-mode= pstats collapsed flamegraph gecko heatmap diff-flamegraph= jsonl binary compression= output= browser sort= limit= no-summary"
+      ;;
+    *)
+      return 1
+      ;;
   esac
 }
 args=("\$@")
@@ -213,12 +277,96 @@ while (( i < n )); do
           module="\${args[i+1]:-}"
           next_i=\$((i + 2))
         fi
-        # python -m runpy pip runs pip. Walk chained runpy arguments to the target module.
-        while [[ "\${module%%.*}" == runpy ]]; do
-          if (( next_i >= n )); then
-            module=""
+        # python -m runpy pip, python -m cProfile -m pip, python -m pdb -m pip, and
+        # python -m trace --module pip all run pip. Walk each launcher to the module it
+        # runs, reading its options the way its own parser does.
+        while true; do
+          case "\$module" in
+            runpy|runpy.*)
+              if (( next_i >= n )); then
+                module=""
+                break
+              fi
+              module="\${args[next_i]}"
+              next_i=\$((next_i + 1))
+              continue
+              ;;
+          esac
+          launcher_options "\$module" || break
+          if [[ -n "\$launcher_command" ]]; then
+            [[ "\${args[next_i]:-}" == "\$launcher_command" ]] || break
+            next_i=\$((next_i + 1))
+          fi
+          first_i=\$next_i
+          runs_module=0
+          parsed=1
+          while (( parsed && next_i < n )); do
+            launcher_arg="\${args[next_i]}"
+            case "\$launcher_arg" in
+              --)
+                next_i=\$((next_i + 1))
+                break
+                ;;
+              --*)
+                # A long option matches by its full name or by a prefix only it has.
+                name="\${launcher_arg#--}"
+                name="\${name%%=*}"
+                match=""
+                matches=0
+                for long in \$launcher_long; do
+                  if [[ "\${long%=}" == "\$name" ]]; then
+                    match="\$long"
+                    matches=1
+                    break
+                  fi
+                  if [[ "\${long%=}" == "\$name"* ]]; then
+                    match="\$long"
+                    matches=\$((matches + 1))
+                  fi
+                done
+                if (( matches != 1 )); then
+                  parsed=0
+                elif [[ "\$match" == *= && "\$launcher_arg" != *=* ]]; then
+                  next_i=\$((next_i + 2))
+                else
+                  [[ "\$match" != "\$launcher_module_long" ]] || runs_module=1
+                  next_i=\$((next_i + 1))
+                fi
+                ;;
+              -?*)
+                k=1
+                while (( k < \${#launcher_arg} )); do
+                  opt="\${launcher_arg:k:1}"
+                  k=\$((k + 1))
+                  if [[ "\$launcher_values" == *"\$opt"* ]]; then
+                    # The value is the rest of this argument, or else the next argument.
+                    (( k < \${#launcher_arg} )) || next_i=\$((next_i + 1))
+                    break
+                  elif [[ "\$launcher_flags" == *"\$opt"* ]]; then
+                    [[ "\$opt" != "\$launcher_module_short" ]] || runs_module=1
+                  else
+                    parsed=0
+                    break
+                  fi
+                done
+                next_i=\$((next_i + 1))
+                ;;
+              *)
+                break
+                ;;
+            esac
+          done
+          (( runs_module )) || break
+          if [[ -n "\$launcher_module_anywhere" ]]; then
+            while (( first_i < n )); do
+              launcher_arg="\${args[first_i]#-m}"
+              module_blocked "\${launcher_arg#=}"
+              first_i=\$((first_i + 1))
+            done
             break
           fi
+          # An option the launcher does not have makes it exit before it runs anything.
+          (( parsed && next_i < n )) || break
           module="\${args[next_i]}"
           next_i=\$((next_i + 1))
         done
@@ -328,23 +476,37 @@ first_lock() {
   return 1
 }
 
-# Print the top-level packageManager when it is pnpm@<version>+sha512.<hash>.
-# A Yarn value, a missing hash, or the same text outside that field does not count.
+# Print the top-level packageManager when it is pnpm@<semver>+sha512.<128 hex>.
+# Exit 1 when that field is absent or empty, or when Corepack does not read this file:
+# the caller keeps walking ancestors.
+# Exit 2 when the file is not JSON, or the field is set and is not that pin.
+# Corepack stops at the first packageManager field, so a nearer unhashed pnpm,
+# a Yarn value, or a URL locator must not inherit an ancestor pin.
 pnpm_package_manager_spec() {
   local manifest="$1"
+  local status=0
   [[ -f "$manifest" ]] || return 1
   command -v node >/dev/null 2>&1 || return 1
   node --eval '
     const fs = require("fs");
+    const path = require("path");
+    let dir;
+    try { dir = fs.realpathSync(path.dirname(path.resolve(process.argv[1]))); }
+    catch { process.exit(2); }
+    // Corepack skips the package.json of an installed package: node_modules/<name>
+    // and node_modules/@<scope>/<name>. A pin there does not select pnpm.
+    if (/[\\/]node_modules[\\/](@[^\\/]*[\\/])?([^@\\/][^\\/]*)$/.test(dir)) process.exit(1);
     let data;
     try { data = JSON.parse(fs.readFileSync(process.argv[1], "utf8")); }
-    catch { process.exit(1); }
-    if (!data || typeof data !== "object" || Array.isArray(data)) process.exit(1);
+    catch { process.exit(2); }
+    if (!data || typeof data !== "object" || Array.isArray(data)) process.exit(2);
     const value = data.packageManager;
-    if (typeof value !== "string") process.exit(1);
-    if (!/^pnpm@[^+\s]+\+sha512\.[A-Za-z0-9+/=_-]+$/.test(value)) process.exit(1);
+    if (!value) process.exit(1);
+    if (typeof value !== "string") process.exit(2);
+    if (!/^pnpm@\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?\+sha512\.[0-9a-f]{128}$/.test(value)) process.exit(2);
     process.stdout.write(value);
-  ' -- "$manifest"
+  ' -- "$manifest" || status=$?
+  return "$status"
 }
 
 # True only when every pnpm lockfile directory, or an ancestor of it, has a hashed pnpm pin.
@@ -363,7 +525,7 @@ pnpm_package_manager_declared() {
 # Corepack walks that same path. A pin only in some other directory does not apply.
 package_manager_applies() {
   local dir="${1:-.}"
-  local manifest
+  local manifest status
   while true; do
     if [[ "$dir" == "." || -z "$dir" ]]; then
       manifest="package.json"
@@ -371,8 +533,16 @@ package_manager_applies() {
     else
       manifest="${dir}/package.json"
     fi
-    if pnpm_package_manager_spec "$manifest" >/dev/null; then
-      return 0
+    if [[ -f "$manifest" ]]; then
+      status=0
+      pnpm_package_manager_spec "$manifest" >/dev/null || status=$?
+      if [[ "$status" -eq 0 ]]; then
+        return 0
+      fi
+      # This file is the one Corepack would use, and it is not a hashed pnpm pin.
+      if [[ "$status" -eq 2 ]]; then
+        return 1
+      fi
     fi
     if [[ "$dir" == "." ]]; then
       return 1
@@ -383,6 +553,15 @@ package_manager_applies() {
       dir="."
     fi
   done
+}
+
+# Corepack reads packageManager unless COREPACK_ENABLE_PROJECT_SPEC is 0. With 0 it runs
+# its default pnpm in every directory, so no pin applies.
+require_corepack_project_spec() {
+  if [[ "${COREPACK_ENABLE_PROJECT_SPEC:-}" == 0 ]]; then
+    echo "error: COREPACK_ENABLE_PROJECT_SPEC=0 makes Corepack ignore packageManager; refusing to run Corepack's default pnpm" >&2
+    exit 1
+  fi
 }
 
 main() {
@@ -405,12 +584,34 @@ main() {
     exit 1
   fi
 
+  # Do not pipx-install uv or poetry. A pin would still leave their dependencies unpinned.
+  # Refuse before Corepack writes a pnpm into ~/.safe-chain/bin, before the installer
+  # download, and before PATH is written into shell rc files.
+  for tool in uv poetry; do
+    if ! lockfile=$(first_lock "${tool}.lock"); then
+      continue
+    fi
+    if ! real_tool "$tool"; then
+      echo "error: ${tool} is required on PATH to install from ${lockfile}" >&2
+      exit 1
+    fi
+  done
+
   if first_lock pnpm-lock.yaml >/dev/null; then
-    if pnpm_is_corepack_shim; then
+    # A pnpm already in ~/.safe-chain/bin is the one that runs after PATH is
+    # prepended, even when another pnpm is earlier on PATH right now.
+    if [[ -f "${SAFE_CHAIN_BIN}/pnpm" && -x "${SAFE_CHAIN_BIN}/pnpm" ]]; then
+      corepack_pnpm=1
+      case ":${PATH}:" in
+        *":${SAFE_CHAIN_BIN}:"*) ;;
+        *) export PATH="${SAFE_CHAIN_BIN}:${PATH}" ;;
+      esac
+    elif pnpm_is_corepack_shim; then
       corepack_pnpm=1
     elif ! real_tool pnpm \
       && command -v corepack >/dev/null \
       && pnpm_package_manager_declared; then
+      require_corepack_project_spec
       mkdir -p "$SAFE_CHAIN_BIN"
       corepack enable --install-directory "$SAFE_CHAIN_BIN" pnpm
       export PATH="${SAFE_CHAIN_BIN}:${PATH}"
@@ -425,6 +626,7 @@ main() {
     # Corepack's shim uses a default release when the working directory and its
     # ancestors declare no packageManager. Do not run that default.
     if [[ -n "$corepack_pnpm" ]]; then
+      require_corepack_project_spec
       for lockfile in ${lockfiles[@]+"${lockfiles[@]}"}; do
         [[ "${lockfile##*/}" == pnpm-lock.yaml ]] || continue
         if ! package_manager_applies "$(dirname "$lockfile")"; then
@@ -434,18 +636,6 @@ main() {
       done
     fi
   fi
-
-  # Do not pipx-install uv or poetry. A pin would still leave their dependencies unpinned.
-  # Refuse before the installer download and before PATH is written into shell rc files.
-  for tool in uv poetry; do
-    if ! lockfile=$(first_lock "${tool}.lock"); then
-      continue
-    fi
-    if ! real_tool "$tool"; then
-      echo "error: ${tool} is required on PATH to install from ${lockfile}" >&2
-      exit 1
-    fi
-  done
 
   installer=$(mktemp)
   trap 'rm -f "$installer"' EXIT

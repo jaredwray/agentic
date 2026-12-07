@@ -87,6 +87,59 @@ assert_blocked -m runpy uv
 assert_blocked -m runpy poetry
 assert_blocked -m runpy pdm
 assert_blocked -m runpy runpy pip
+assert_blocked -m cProfile -m pip
+assert_blocked -m cProfile -s cumtime -m pip
+assert_blocked -m cProfile -o out.prof -m pip
+assert_blocked -m cProfile -oout.prof -m pip.__main__
+assert_blocked -m cProfile --outfile=out.prof -m pip
+assert_blocked -m profile -m pip
+assert_blocked -m profile -m runpy pip
+assert_blocked -m pdb -c continue -m pip
+assert_blocked -m pdb --command continue -m pdm
+assert_blocked -m pdb -mc continue pip
+assert_blocked -m pdb -m -- pip
+assert_blocked -m runpy cProfile -m pip
+assert_blocked -m cProfile -m pdb -c continue -m uv
+# cProfile and profile read options with optparse: a short option cluster, an attached
+# or separate value, and any prefix of a long option that only one option has.
+assert_blocked -m cProfile -mo out.prof pip
+assert_blocked -m cProfile -ms cumtime pip
+assert_blocked -m cProfile -mm pip
+assert_blocked -m cProfile --sor cumtime -m pip
+assert_blocked -m cProfile --o=out.prof -m pip
+assert_blocked -m cProfile -m --sor cumtime pip
+assert_blocked -m profile --out out.prof -mm pip
+# pdb on Python 3.12 reads options with getopt, which takes a long option prefix.
+assert_blocked -m pdb --comm continue -m pip
+assert_blocked -m pdb --c=continue -m pip
+assert_blocked -m pdb -m --co continue pip
+assert_blocked -m pdb -m -c continue pip
+# pdb on Python 3.13 runs the module of the last -m, attached or separate.
+assert_blocked -m pdb -m venv -m pip
+assert_blocked -m pdb -mvenv -m pip
+assert_blocked -m pdb -m venv -mpip
+assert_blocked -m pdb -m venv -m=pip
+assert_blocked -m pdb -m venv --foo -m pdm
+assert_blocked -m pdb -m venv -m runpy pip
+assert_blocked -m cProfile -m pdb -m venv -m pip
+# pdb restarts a finished target, and each restart of runpy runs its next argument.
+assert_blocked -m pdb -m runpy -- pip
+assert_blocked -m pdb -c c -c c -m runpy x pip
+# trace runs a module with --module. Its -m is --missing.
+assert_blocked -m trace --count --module pip
+assert_blocked -m trace -c --mod pip
+assert_blocked -m trace -ct -C cover --ignore-module os --module pip
+assert_blocked -m trace -c -f counts --module runpy pip
+assert_blocked -m cProfile -m trace --count --module poetry
+assert_blocked -m runpy trace --count --module pip
+# Python 3.15 moved the profilers to the profiling package.
+assert_blocked -m profiling.tracing -m pip
+assert_blocked -m profiling.tracing.__main__ -mo out.prof pip
+assert_blocked -m profiling.sampling run -m pip
+assert_blocked -m profiling.sampling run -d 1 --mode wall --module uv
+assert_blocked -m profiling.sampling.__main__ run -am pip
+assert_blocked -m profiling.tracing.__init__ -m pip
+assert_blocked -m profiling.sampling.cli run -m pip
 
 assert_allowed -Xfoo=m pip.py
 assert_allowed -Wignore::m pip.py
@@ -98,6 +151,24 @@ assert_allowed -m venv -m pip
 assert_allowed -m pipdeptree
 assert_allowed script.py -m pip
 assert_allowed -m runpy venv
+assert_allowed -m cProfile -m venv
+assert_allowed -m cProfile script.py
+assert_allowed -m cProfile -- -m pip
+assert_allowed -m profile -m pipdeptree
+assert_allowed -m pdb script.py
+assert_allowed -m pdb -c continue script.py
+assert_allowed -m pdb -cm pip
+assert_allowed -m pdb --command continue script.py -m pip
+assert_allowed -m pdb -- -m pip
+assert_allowed -m pdb -p 1 -m pip
+assert_allowed -m cProfile -s cumtime script.py -m pip
+assert_allowed -m trace --count -m script.py
+assert_allowed -m trace --count script.py --module pip
+assert_allowed -m trace --count --module venv --help
+assert_allowed -m profiling.tracing script.py -m pip
+assert_allowed -m profiling.sampling run script.py -m pip
+assert_allowed -m profiling.sampling run -m venv --help
+assert_allowed -m profiling.sampling attach 1234
 
 # Shim directory first, with a trailing slash, must still reach the real interpreter.
 # stub-sys holds bash for the shebang and does not hold python3.
@@ -241,6 +312,42 @@ exit 0'
 if PATH="$shims/extra" real_tool uv; then
   fail "a command inside the shim directory was accepted"
 fi
+# A directory below a symlink to the shim directory is physically inside it.
+if PATH="$tmp/rt/shim-link/extra" real_tool uv; then
+  fail "a command below a symlink to the shim directory was accepted"
+fi
+found_in_shims "$tmp/rt/shim-link/extra/uv" "$shims" \
+  || fail "a command below a symlink to the shim directory was not placed in the shim directory"
+# That PATH entry is dropped, so it does not hide a real tool that comes after it.
+write_exec "$tmp/rt/uv-bin/uv" '#!/bin/sh
+exit 0'
+if ! PATH="$tmp/rt/shim-link/extra:$tmp/rt/uv-bin" real_tool uv; then
+  fail "a PATH entry below a symlink to the shim directory hid the real tool after it"
+fi
+# The shim directory is spelled through a symlinked home, and the PATH entry through the real one.
+mkdir -p "$tmp/rt/real-home/.safe-chain/shims/extra"
+ln -s "$tmp/rt/real-home" "$tmp/rt/home-link"
+write_exec "$tmp/rt/real-home/.safe-chain/shims/extra/uv" '#!/bin/sh
+exit 0'
+SAFE_CHAIN_SHIMS="$tmp/rt/home-link/.safe-chain/shims"
+if PATH="$tmp/rt/real-home/.safe-chain/shims/extra" real_tool uv; then
+  fail "a command below the shim directory of a symlinked home was accepted"
+fi
+if PATH="$tmp/rt/real-home/.safe-chain/shims/extra/../extra" real_tool uv; then
+  fail "a dot-dot spelling below the shim directory of a symlinked home was accepted"
+fi
+SAFE_CHAIN_SHIMS="$shims"
+# A sibling of the shim directory is outside it, also through the symlink.
+expect_tool "$tmp/rt/shim-link/../bin" "parent of a symlink to the shim directory"
+(
+  cd "$shims"
+  # /pnpm is in the root directory. A bare name is in the working directory.
+  if found_in_shims /pnpm "$shims"; then
+    fail "a command in the root directory was placed in the shim directory"
+  fi
+  found_in_shims pnpm "$shims" \
+    || fail "a bare command name was not placed in the working directory"
+)
 
 # The shim path is not a glob. shim[s] must not remove a different directory named shims.
 glob_root="$tmp/rt/glob"
@@ -257,6 +364,40 @@ if PATH="$glob_root/shim[s]" real_tool rg; then
   fail "literal shim directory with a glob character was accepted"
 fi
 
+# --- pnpm_is_corepack_shim -------------------------------------------------
+
+corepack_bin="$tmp/rt/corepack-bin"
+mkdir -p "$corepack_bin"
+write_exec "$corepack_bin/pnpm" '#!/bin/sh
+exit 0'
+SAFE_CHAIN_BIN="$corepack_bin"
+SAFE_CHAIN_SHIMS="$shims"
+
+if ! PATH="$corepack_bin" pnpm_is_corepack_shim; then
+  fail "pnpm in SAFE_CHAIN_BIN was not recognized as the Corepack shim"
+fi
+if ! PATH="$corepack_bin/" pnpm_is_corepack_shim; then
+  fail "a trailing slash on the Corepack bin was not recognized"
+fi
+if ! PATH="$corepack_bin//" pnpm_is_corepack_shim; then
+  fail "a repeated slash on the Corepack bin was not recognized"
+fi
+if ! PATH="$corepack_bin/." pnpm_is_corepack_shim; then
+  fail "a dot segment on the Corepack bin was not recognized"
+fi
+ln -s "$corepack_bin" "$tmp/rt/corepack-link"
+if ! PATH="$tmp/rt/corepack-link" pnpm_is_corepack_shim; then
+  fail "a symlink to the Corepack bin was not recognized"
+fi
+if PATH="$bin" pnpm_is_corepack_shim; then
+  fail "a pnpm outside SAFE_CHAIN_BIN was treated as the Corepack shim"
+fi
+SAFE_CHAIN_BIN="${corepack_bin}/"
+if ! PATH="$corepack_bin" pnpm_is_corepack_shim; then
+  fail "a trailing slash on SAFE_CHAIN_BIN hid the Corepack shim"
+fi
+SAFE_CHAIN_BIN="$corepack_bin"
+
 # --- find_files and first_lock --------------------------------------------
 
 repo="$tmp/repo"
@@ -269,7 +410,7 @@ printf 'lock\n' > "$repo/packages/web/poetry.lock"
 printf 'lock\n' > "$repo/zzz/pnpm-lock.yaml"
 printf 'lock\n' > "$repo/aaa/poetry.lock"
 printf '%s\n' '{"name":"aaa"}' > "$repo/aaa/package.json"
-pnpm_pin='pnpm@11.3.0+sha512.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+pnpm_pin='pnpm@11.3.0+sha512.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
 printf '%s\n' "{\"name\":\"mmm\",\"packageManager\":\"${pnpm_pin}\"}" > "$repo/mmm/package.json"
 printf '%s\n' '{"name":"root"}' > "$repo/package.json"
 
@@ -317,16 +458,81 @@ git -C "$repo" add \
     fail "a pnpm pin with no integrity hash was accepted"
   fi
   printf '%s\n' '{"name":"mmm","packageManager":"pnpm@11.3.0+sha512.aaa="}' > mmm/package.json
-  package_manager_applies mmm \
-    || fail "a pnpm pin with a padded sha512 hash was rejected"
+  if package_manager_applies mmm; then
+    fail "a pnpm pin with a non-hex sha512 hash was accepted"
+  fi
+  printf '%s\n' '{"name":"mmm","packageManager":"pnpm@11.3.0+sha512.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}' > mmm/package.json
+  if package_manager_applies mmm; then
+    fail "a 64-character sha512 hash was accepted"
+  fi
+  printf '%s\n' '{"name":"mmm","packageManager":"pnpm@https://evil.example/pnpm.tgz?x=1+sha512.aaaa"}' > mmm/package.json
+  if package_manager_applies mmm; then
+    fail "a URL packageManager was accepted"
+  fi
+  # The same rejections when the hash has the full 128 characters.
+  printf '%s\n' "{\"name\":\"mmm\",\"packageManager\":\"pnpm@https://evil.example/pnpm.tgz?x=1+sha512.${pnpm_pin#*sha512.}\"}" > mmm/package.json
+  if package_manager_applies mmm; then
+    fail "a URL packageManager with a 128-character hash was accepted"
+  fi
+  printf '%s\n' "{\"name\":\"mmm\",\"packageManager\":\"${pnpm_pin%a}g\"}" > mmm/package.json
+  if package_manager_applies mmm; then
+    fail "a 128-character sha512 hash with a non-hex character was accepted"
+  fi
+  printf '%s\n' "{\"name\":\"mmm\",\"packageManager\":\"${pnpm_pin%a}A\"}" > mmm/package.json
+  if package_manager_applies mmm; then
+    fail "a 128-character sha512 hash with an uppercase character was accepted"
+  fi
   printf '%s\n' "{\"name\":\"mmm\",\"packageManager\":\"${pnpm_pin}\"}" > mmm/package.json
   printf '%s\n' "{\"name\":\"root\",\"packageManager\":\"${pnpm_pin}\"}" > package.json
+  printf '%s\n' '{"name":"aaa","packageManager":"pnpm@9.0.0"}' > aaa/package.json
+  if package_manager_applies aaa; then
+    fail "an unhashed packageManager in aaa inherited the root pin"
+  fi
+  if pnpm_package_manager_declared; then
+    fail "an unhashed nested packageManager must not count as every lockfile pinned"
+  fi
+  printf '%s\n' '{' > aaa/package.json
+  if package_manager_applies aaa; then
+    fail "invalid package.json in aaa inherited the root pin"
+  fi
+  printf '%s\n' '{"name":"aaa"}' > aaa/package.json
   package_manager_applies aaa \
     || fail "a root packageManager should apply to a nested lockfile directory"
+  pre_pin="pnpm@11.3.0-rc.1+sha512.${pnpm_pin#*sha512.}"
+  printf '%s\n' "{\"name\":\"aaa\",\"packageManager\":\"${pre_pin}\"}" > aaa/package.json
+  package_manager_applies aaa \
+    || fail "a prerelease pnpm pin with a 128-character hash was rejected"
+  printf '%s\n' '{"name":"aaa"}' > aaa/package.json
   package_manager_applies . \
     || fail "a root packageManager should apply at the repo root"
   pnpm_package_manager_declared \
     || fail "every pnpm lockfile inherits a pin, so Corepack may be enabled"
+
+  # Corepack does not read the package.json of an installed package, in node_modules/<name>
+  # or node_modules/@<scope>/<name>. It reads the one in a directory below that package.
+  mkdir -p node_modules/dep/sub node_modules/@scope/dep
+  printf '%s\n' '{"name":"dep","packageManager":"pnpm@9.0.0"}' > node_modules/dep/package.json
+  printf '%s\n' '{"name":"@scope/dep","packageManager":"yarn@4.9.0"}' > node_modules/@scope/dep/package.json
+  printf '%s\n' '{"name":"sub","packageManager":"pnpm@9.0.0"}' > node_modules/dep/sub/package.json
+  package_manager_applies node_modules/dep \
+    || fail "an installed package should inherit the root pin, whatever its own packageManager is"
+  package_manager_applies node_modules/@scope/dep \
+    || fail "a scoped installed package should inherit the root pin"
+  if package_manager_applies node_modules/dep/sub; then
+    fail "an unhashed packageManager below an installed package inherited the root pin"
+  fi
+  printf '%s\n' '{"name":"root"}' > package.json
+  printf '%s\n' "{\"name\":\"dep\",\"packageManager\":\"${pnpm_pin}\"}" > node_modules/dep/package.json
+  printf '%s\n' "{\"name\":\"@scope/dep\",\"packageManager\":\"${pnpm_pin}\"}" > node_modules/@scope/dep/package.json
+  printf '%s\n' "{\"name\":\"sub\",\"packageManager\":\"${pnpm_pin}\"}" > node_modules/dep/sub/package.json
+  if package_manager_applies node_modules/dep; then
+    fail "a pin in an installed package was accepted; Corepack does not read it"
+  fi
+  if package_manager_applies node_modules/@scope/dep; then
+    fail "a pin in a scoped installed package was accepted; Corepack does not read it"
+  fi
+  package_manager_applies node_modules/dep/sub \
+    || fail "a pin in a directory below an installed package should apply there"
 )
 
 # No root lockfile: first_lock returns the first nested match, and a later directory still counts.

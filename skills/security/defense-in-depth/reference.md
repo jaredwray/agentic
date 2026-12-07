@@ -203,13 +203,16 @@ top-level `packageManager` of `pnpm@<version>+sha512.<hash>` from that directory
 script enables Corepack's `pnpm` shim into `~/.safe-chain/bin` (`--install-directory`) so it does
 not EACCES on the javascript-node image's root-owned `/usr/local/bin`. If any lockfile directory
 does not inherit that pin, the script fails closed and does not enable Corepack. A Yarn or npm
-value, a pin with no hash, or the same text outside that field does not count. Each pnpm command,
-including `pnpm safe-chain-verify`, runs in the lockfile's directory, where that pin applies.
-When the pnpm that would run is that shim, including one left on PATH by an earlier run, a
-lockfile whose directory and ancestors have no such pin fails closed instead of using Corepack's
-default release. If `uv` or `poetry`
-is missing, the script fails closed before downloading Safe Chain and does not install either tool
-with `pipx`. It runs the
+value, a pin with no hash, or the same text outside that field does not count. Neither does a pin
+in the `package.json` of a package in `node_modules`, which Corepack does not read. Corepack uses
+the nearest `packageManager` field, so a Yarn or npm value or a pin with no hash there fails closed
+even when an ancestor has the pin. Each pnpm command, including `pnpm safe-chain-verify`, runs in
+the lockfile's directory, where that pin applies. When the pnpm that would run is that shim,
+including one left on PATH by an earlier run, a lockfile whose directory and ancestors have no such
+pin fails closed instead of using Corepack's default release. `COREPACK_ENABLE_PROJECT_SPEC=0`
+makes Corepack use that default everywhere, so the script fails closed on it too. If `uv` or `poetry`
+is missing, the script fails closed before enabling Corepack or downloading Safe Chain and does
+not install either tool with `pipx`. It runs the
 pinned installer from `/` so an in-repo `.nvmrc` cannot make
 NVM's optional legacy scan return 3. The template snapshot is already 7-day-aged; refresh of
 that pin later is `dependency-management`, not this item.

@@ -91,10 +91,14 @@ allowBuilds: {}
   `pnpm` shim into `~/.safe-chain/bin` (`--install-directory`) so it does not EACCES on the
   javascript-node image's root-owned `/usr/local/bin`. If any lockfile directory does not inherit
   that pin, the bootstrap fails closed and does not enable Corepack. A Yarn or npm value, a pin
-  with no hash, or the same text outside that field does not count. Each pnpm command, including
-  `pnpm safe-chain-verify`, runs in that lockfile's directory. If the pnpm that would run is that
-  shim, including one left on PATH by an earlier run, a lockfile whose directory and ancestors have
-  no such pin fails closed. Corepack would otherwise select a default release.
+  with no hash, or the same text outside that field does not count. Neither does a pin in the
+  `package.json` of a package in `node_modules`, which Corepack does not read. Corepack uses the
+  nearest `packageManager` field, so a Yarn or npm value or a pin with no hash there fails closed
+  even when an ancestor has the pin. Each pnpm command, including `pnpm safe-chain-verify`, runs in
+  that lockfile's directory. If the pnpm that would run is that shim, including one left on PATH by
+  an earlier run, a lockfile whose directory and ancestors have no such pin fails closed. Corepack
+  would otherwise select a default release. `COREPACK_ENABLE_PROJECT_SPEC=0` makes Corepack select
+  that default everywhere, so the bootstrap fails closed on it too.
 - **Dev Container image** for a new `devcontainer.json`:
   `mcr.microsoft.com/devcontainers/javascript-node`. The lineage is the Node major plus OS family
   (`24-trixie`).
