@@ -1298,6 +1298,69 @@ try {
   rmSync(corepackNestedDir, { recursive: true, force: true });
 }
 
+// A pnpm left in ~/.safe-chain/bin by an earlier Corepack enable stays on PATH. It is still
+// Corepack's shim, so a lockfile with no hashed pin must fail closed and must not run pnpm.
+const persistedShimDir = mkdtempSync(join(tmpdir(), 'safe-chain-persisted-shim-'));
+try {
+  const home = join(persistedShimDir, 'home');
+  const repo = join(persistedShimDir, 'repo');
+  const bin = join(home, '.safe-chain/bin');
+  const pnpmLog = join(persistedShimDir, 'pnpm.log');
+  mkdirSync(repo, { recursive: true });
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(pnpmLog, '');
+  writeFileSync(join(repo, 'pnpm-lock.yaml'), '');
+  writeFileSync(join(repo, 'package.json'), JSON.stringify({ name: 'root' }));
+  const git = (...args) => spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8' });
+  if (git('init', '-q').status !== 0 || git('add', '-A').status !== 0) {
+    err('persisted corepack shim fixture: git init failed');
+  }
+  writeLoggingTool(bin, 'pnpm', pnpmLog);
+  writeFakeInstaller(bin);
+  const result = runBootstrap({ home, cwd: repo, pathDir: bin });
+  const out = `${result.stderr}${result.stdout}`;
+  const calls = readFileSync(pnpmLog, 'utf8');
+  if (result.status === 0 || !/no packageManager/.test(out)) {
+    err(
+      `setup-cloud-environment.sh must refuse a persisted Corepack pnpm when no hashed pin applies (got ${result.status}: ${out})`,
+    );
+  }
+  if (calls.trim() !== '') {
+    err(`setup-cloud-environment.sh must not run a persisted Corepack pnpm before that refusal (got: ${calls})`);
+  }
+} finally {
+  rmSync(persistedShimDir, { recursive: true, force: true });
+}
+
+const persistedShimPinnedDir = mkdtempSync(join(tmpdir(), 'safe-chain-persisted-shim-pinned-'));
+try {
+  const home = join(persistedShimPinnedDir, 'home');
+  const repo = join(persistedShimPinnedDir, 'repo');
+  const bin = join(home, '.safe-chain/bin');
+  const pnpmLog = join(persistedShimPinnedDir, 'pnpm.log');
+  mkdirSync(repo, { recursive: true });
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(pnpmLog, '');
+  writeFileSync(join(repo, 'pnpm-lock.yaml'), '');
+  writeFileSync(join(repo, 'package.json'), JSON.stringify({ name: 'root', packageManager: PNPM_PIN }));
+  const git = (...args) => spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8' });
+  if (git('init', '-q').status !== 0 || git('add', '-A').status !== 0) {
+    err('persisted corepack shim with pin fixture: git init failed');
+  }
+  writeLoggingTool(bin, 'pnpm', pnpmLog);
+  writeFakeInstaller(bin);
+  const result = runBootstrap({ home, cwd: repo, pathDir: bin });
+  const out = `${result.stderr}${result.stdout}`;
+  const calls = readFileSync(pnpmLog, 'utf8');
+  if (result.status !== 0 || !calls.includes('safe-chain-verify') || !calls.includes('install --frozen-lockfile')) {
+    err(
+      `setup-cloud-environment.sh must keep using a persisted Corepack pnpm when a hashed pin applies (got ${result.status}: ${calls}${out})`,
+    );
+  }
+} finally {
+  rmSync(persistedShimPinnedDir, { recursive: true, force: true });
+}
+
 // A pip-tools root has no lockfile the bootstrap can install from: it gets the shims and nothing else.
 const requirementsDir = mkdtempSync(join(tmpdir(), 'safe-chain-requirements-'));
 try {

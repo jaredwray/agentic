@@ -90,9 +90,9 @@ allowBuilds: {}
   `pnpm@<version>+sha512.<hash>`, the bootstrap enables Corepack's `pnpm` shim into `~/.safe-chain/bin`
   (`--install-directory`) so it does not EACCES on the javascript-node image's root-owned
   `/usr/local/bin`. A Yarn value, a pin with no hash, or the same text outside that field does not
-  count. Each pnpm command then runs in that lockfile's directory. If the shim is the only pnpm, a
-  lockfile whose directory and ancestors have no such pin fails closed. Corepack would otherwise
-  select a default release.
+  count. Each pnpm command then runs in that lockfile's directory. If the pnpm that would run is
+  that shim, including one left on PATH by an earlier run, a lockfile whose directory and ancestors
+  have no such pin fails closed. Corepack would otherwise select a default release.
 - **Dev Container image** for a new `devcontainer.json`:
   `mcr.microsoft.com/devcontainers/javascript-node`. The lineage is the Node major plus OS family
   (`24-trixie`).

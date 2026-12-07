@@ -74,6 +74,15 @@ real_tool() {
   command_outside_shims "$SAFE_CHAIN_SHIMS" "$1" >/dev/null
 }
 
+# True when the pnpm that would run is the Corepack shim in ~/.safe-chain/bin.
+# A previous run leaves that file on PATH. It is not a preinstalled pnpm, and Corepack
+# still selects a default release wherever no hashed pin applies.
+pnpm_is_corepack_shim() {
+  local found
+  found=$(command_outside_shims "$SAFE_CHAIN_SHIMS" pnpm) || return 1
+  [[ "$found" == "${SAFE_CHAIN_BIN}/pnpm" ]]
+}
+
 # Interpreter stub: run Python, but refuse a package manager invoked as a module.
 # Short options are read one character at a time, the way CPython reads them.
 render_python_stub() {
@@ -308,7 +317,9 @@ main() {
   fi
 
   if first_lock pnpm-lock.yaml >/dev/null; then
-    if ! real_tool pnpm \
+    if pnpm_is_corepack_shim; then
+      corepack_pnpm=1
+    elif ! real_tool pnpm \
       && command -v corepack >/dev/null \
       && pnpm_package_manager_declared; then
       mkdir -p "$SAFE_CHAIN_BIN"
