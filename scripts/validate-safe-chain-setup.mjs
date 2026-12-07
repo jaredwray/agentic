@@ -976,6 +976,13 @@ try {
     '-mpip._internal.cli.main install x',
     '-m pip3 install x',
     '-m pdm install x',
+    '-m runpy pip install x',
+    '-m runpy pip.__main__',
+    '-m runpy pipx',
+    '-m runpy uv',
+    '-m runpy poetry',
+    '-m runpy pdm',
+    '-m runpy runpy pip',
   ]) {
     const run = python(args);
     if (run.status === 0 || !/Safe Chain is not set up/.test(run.stderr)) {
@@ -985,6 +992,7 @@ try {
   for (const args of [
     'script.py -m pip',
     '-m venv .venv',
+    '-m runpy venv .venv',
     '-m pipdeptree',
     '-c "import pip"',
     "-Xfoo=m pip.py",
@@ -1024,7 +1032,7 @@ exit 0' > "$out"`,
 // on a tool being absent: /usr/bin on a developer machine or a CI image may have pipx or uv.
 function writeSystemTools(dir) {
   mkdirSync(dir, { recursive: true });
-  for (const tool of ['bash', 'sh', 'env', 'cat', 'mktemp', 'rm', 'dirname', 'mkdir', 'grep', 'chmod']) {
+  for (const tool of ['bash', 'sh', 'env', 'cat', 'mktemp', 'rm', 'dirname', 'mkdir', 'grep', 'chmod', 'git']) {
     const found = spawnSync('sh', ['-c', `command -v ${tool}`], { encoding: 'utf8' }).stdout.trim();
     if (!found) {
       err(`validate-safe-chain-setup needs ${tool} on PATH`);
@@ -1070,38 +1078,74 @@ try {
   rmSync(polyglotDir, { recursive: true, force: true });
 }
 
-// A uv root on a machine without uv fails closed. pipx must not fetch an unpinned uv.
-const pipxDir = mkdtempSync(join(tmpdir(), 'safe-chain-pipx-'));
-try {
-  const home = join(pipxDir, 'home');
-  const bin = join(pipxDir, 'bin');
-  const log = join(pipxDir, 'calls.log');
-  mkdirSync(home, { recursive: true });
-  mkdirSync(bin);
-  writeFileSync(log, '');
-  writeFileSync(join(pipxDir, 'uv.lock'), '');
-  writeFakeInstaller(bin);
-  const systemPath = writeSystemTools(join(pipxDir, 'tools'));
-  const noUv = runBootstrap({ home, cwd: pipxDir, pathDir: bin, systemPath });
-  if (noUv.status === 0 || !/uv is required/.test(noUv.stderr)) {
-    err(`setup-cloud-environment.sh must fail closed when uv.lock has no uv and no pipx (got ${noUv.status}: ${noUv.stderr || noUv.stdout})`);
-  }
-  writeExec(bin, 'pipx', `printf 'pipx %s\\n' "$*" >> '${log}'\nexit 0`);
-  const withPipx = runBootstrap({ home, cwd: pipxDir, pathDir: bin, systemPath });
-  const calls = readFileSync(log, 'utf8');
-  if (withPipx.status === 0 || !/uv is required/.test(`${withPipx.stderr}${withPipx.stdout}`)) {
-    err(
-      `setup-cloud-environment.sh must fail closed when uv is missing even if pipx is on PATH (got ${withPipx.status}: ${withPipx.stderr || withPipx.stdout})`,
+// A uv or poetry root on a machine without that tool fails closed before Safe Chain is downloaded.
+// pipx must not fetch an unpinned copy.
+for (const tool of ['uv', 'poetry']) {
+  const pipxDir = mkdtempSync(join(tmpdir(), `safe-chain-${tool}-`));
+  try {
+    const home = join(pipxDir, 'home');
+    const bin = join(pipxDir, 'bin');
+    const log = join(pipxDir, 'calls.log');
+    const ghPath = join(pipxDir, 'github-path');
+    mkdirSync(home, { recursive: true });
+    mkdirSync(bin);
+    writeFileSync(log, '');
+    writeFileSync(ghPath, '');
+    writeFileSync(join(pipxDir, `${tool}.lock`), '');
+    writeExec(
+      bin,
+      'curl',
+      `printf 'curl %s\\n' "$*" >> '${log.replace(/'/g, `'\\''`)}'
+out=""
+prev=""
+for a in "$@"; do
+  if [ "$prev" = "-o" ]; then out=$a; fi
+  prev=$a
+done
+printf '%s\\n' '#!/bin/sh
+mkdir -p "$HOME/.safe-chain/shims" "$HOME/.safe-chain/bin"
+exit 0' > "$out"`,
     );
+    writeExec(bin, 'sha256sum', 'exit 0');
+    const systemPath = writeSystemTools(join(pipxDir, 'tools'));
+    const missing = runBootstrap({
+      home,
+      cwd: pipxDir,
+      pathDir: bin,
+      systemPath,
+      extraEnv: { GITHUB_PATH: ghPath },
+    });
+    const missingOut = `${missing.stderr}${missing.stdout}`;
+    if (missing.status === 0 || !new RegExp(`${tool} is required`).test(missingOut)) {
+      err(`setup-cloud-environment.sh must fail closed when ${tool}.lock has no ${tool} (got ${missing.status}: ${missingOut})`);
+    }
+    if (readFileSync(log, 'utf8').includes('curl') || existsSync(join(home, '.profile')) || readFileSync(ghPath, 'utf8') !== '') {
+      err(`setup-cloud-environment.sh must reject a missing ${tool} before downloading Safe Chain or writing PATH (got: ${readFileSync(log, 'utf8')})`);
+    }
+    writeExec(bin, 'pipx', `printf 'pipx %s\\n' "$*" >> '${log.replace(/'/g, `'\\''`)}'\nexit 0`);
+    const withPipx = runBootstrap({
+      home,
+      cwd: pipxDir,
+      pathDir: bin,
+      systemPath,
+      extraEnv: { GITHUB_PATH: ghPath },
+    });
+    const calls = readFileSync(log, 'utf8');
+    const pipxOut = `${withPipx.stderr}${withPipx.stdout}`;
+    if (withPipx.status === 0 || !new RegExp(`${tool} is required`).test(pipxOut)) {
+      err(
+        `setup-cloud-environment.sh must fail closed when ${tool} is missing even if pipx is on PATH (got ${withPipx.status}: ${pipxOut})`,
+      );
+    }
+    if (new RegExp(`pipx|install ${tool}`).test(calls)) {
+      err(`setup-cloud-environment.sh must not pipx-install ${tool} (got: ${calls})`);
+    }
+  } finally {
+    rmSync(pipxDir, { recursive: true, force: true });
   }
-  if (/pipx|install uv/.test(calls)) {
-    err(`setup-cloud-environment.sh must not pipx-install uv (got: ${calls})`);
-  }
-} finally {
-  rmSync(pipxDir, { recursive: true, force: true });
 }
 
-// packageManager on a later lockfile still enables Corepack. The alphabetically first lockfile does not.
+// A pin on one lockfile must not enable Corepack while the root or a sibling lockfile has none.
 const nestedPmDir = mkdtempSync(join(tmpdir(), 'safe-chain-nested-pm-'));
 try {
   const home = join(nestedPmDir, 'home');
@@ -1141,17 +1185,16 @@ for a in "$@"; do
 done
 exit 1`,
   );
-  const result = runBootstrap({ home, cwd: repo, pathDir: bin });
+  const systemPath = writeSystemTools(join(nestedPmDir, 'tools'));
+  const result = runBootstrap({ home, cwd: repo, pathDir: bin, systemPath });
   const out = `${result.stderr}${result.stdout}`;
   const logged = readFileSync(log, 'utf8');
-  if (!logged.includes('--install-directory') || !logged.includes('.safe-chain/bin') || !/\bpnpm\b/.test(logged)) {
-    err(
-      `setup-cloud-environment.sh must enable Corepack when a later lockfile declares packageManager (got: ${logged || out})`,
-    );
+  if (logged.trim() !== '') {
+    err(`setup-cloud-environment.sh must not enable Corepack when another pnpm lockfile has no pin (got: ${logged})`);
   }
   if (result.status === 0 || !/pnpm is required/.test(out)) {
     err(
-      `setup-cloud-environment.sh must still require pnpm after Corepack from a non-first lockfile (got ${result.status}: ${out})`,
+      `setup-cloud-environment.sh must fail closed when a later lockfile's pin does not cover the root (got ${result.status}: ${out})`,
     );
   }
 } finally {
@@ -1248,13 +1291,13 @@ try {
   const result = runBootstrap({ home, cwd: repo, pathDir: bin });
   const out = `${result.stderr}${result.stdout}`;
   const calls = readFileSync(pnpmLog, 'utf8');
-  if (result.status === 0 || !/no packageManager/.test(out)) {
+  if (result.status === 0 || !/pnpm is required/.test(out)) {
     err(
-      `setup-cloud-environment.sh must refuse Corepack's default pnpm for a root lock with no packageManager (got ${result.status}: ${out})`,
+      `setup-cloud-environment.sh must not enable Corepack for a root lock with no packageManager (got ${result.status}: ${out})`,
     );
   }
-  if (calls.trim() !== '') {
-    err(`setup-cloud-environment.sh must not run pnpm before that refusal (got: ${calls})`);
+  if (calls.trim() !== '' || existsSync(join(home, '.safe-chain/bin/pnpm'))) {
+    err(`setup-cloud-environment.sh must not install or run Corepack pnpm when a lockfile has no pin (got: ${calls})`);
   }
 } finally {
   rmSync(corepackDefaultDir, { recursive: true, force: true });

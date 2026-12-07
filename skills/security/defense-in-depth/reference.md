@@ -198,15 +198,18 @@ Codespaces and Cursor still invoke `bash ./scripts/setup-cloud-environment.sh` d
 Leave `postCreateCommand`, `install`, and the hook `command` as those invocations — do not wrap
 them in `bash -i`, `source ~/.bashrc`, or `source "$NVM_DIR/nvm.sh"`. A fresh Codespace runs a
 non-interactive shell, so those only help an already-open terminal (`source ~/.bashrc` after a
-one-off run). If `pnpm` is missing and any discovered `pnpm-lock.yaml` directory has a top-level
-`packageManager` of `pnpm@<version>+sha512.<hash>`, the script enables Corepack's `pnpm` shim into
-`~/.safe-chain/bin` (`--install-directory`) so it does not EACCES on the javascript-node image's
-root-owned `/usr/local/bin`. A Yarn value, a pin with no hash, or the same text outside that field
-does not count. Each pnpm command runs in the lockfile's directory, where that pin applies.
+one-off run). If `pnpm` is missing and every discovered `pnpm-lock.yaml` directory inherits a
+top-level `packageManager` of `pnpm@<version>+sha512.<hash>` from that directory or an ancestor, the
+script enables Corepack's `pnpm` shim into `~/.safe-chain/bin` (`--install-directory`) so it does
+not EACCES on the javascript-node image's root-owned `/usr/local/bin`. If any lockfile directory
+does not inherit that pin, the script fails closed and does not enable Corepack. A Yarn or npm
+value, a pin with no hash, or the same text outside that field does not count. Each pnpm command,
+including `pnpm safe-chain-verify`, runs in the lockfile's directory, where that pin applies.
 When the pnpm that would run is that shim, including one left on PATH by an earlier run, a
 lockfile whose directory and ancestors have no such pin fails closed instead of using Corepack's
 default release. If `uv` or `poetry`
-is missing, the script fails closed and does not install either tool with `pipx`. It runs the
+is missing, the script fails closed before downloading Safe Chain and does not install either tool
+with `pipx`. It runs the
 pinned installer from `/` so an in-repo `.nvmrc` cannot make
 NVM's optional legacy scan return 3. The template snapshot is already 7-day-aged; refresh of
 that pin later is `dependency-management`, not this item.
