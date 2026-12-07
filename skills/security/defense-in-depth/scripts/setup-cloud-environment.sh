@@ -61,7 +61,21 @@ normalize_dir() {
   fi
 }
 
-# True when a PATH entry is the shim directory, a path under it, or the same directory
+# True when the first directory is the second one or is physically below it.
+# Each .. is resolved by the kernel, so a path below a symlink to the directory,
+# or below a symlinked home, still reaches it.
+physically_within() {
+  local up="$1"
+  local dir="$2"
+  while [[ -d "$up" ]]; do
+    [[ "$up" -ef "$dir" ]] && return 0
+    [[ "$up" -ef "${up}/.." ]] && return 1
+    up="${up}/.."
+  done
+  return 1
+}
+
+# True when a PATH entry is the shim directory, a path under it, or either one
 # reached through a trailing slash, a dot segment, a symlink, or a relative entry.
 path_entry_is_shim() {
   local entry="$1"
@@ -75,10 +89,7 @@ path_entry_is_shim() {
   resolved=$(normalize_dir "$entry")
   dir_norm=$(normalize_dir "$dir")
   [[ "$resolved" == "$dir_norm" || "$resolved" == "$dir_norm"/* ]] && return 0
-  if [[ -e "$entry" && -e "$dir" && "$entry" -ef "$dir" ]]; then
-    return 0
-  fi
-  return 1
+  physically_within "$entry" "$dir"
 }
 
 # True when the resolved command lives in the shim directory or under it.
@@ -89,12 +100,15 @@ found_in_shims() {
   norm_found=$(normalize_dir "$found")
   norm_shims=$(normalize_dir "$shims")
   [[ "$norm_found" == "$norm_shims" || "$norm_found" == "$norm_shims"/* ]] && return 0
-  # The immediate parent only. A path that climbs out with .. is not inside the shim directory.
+  # The directory that holds the command. A path that climbs out with .. is not inside
+  # the shim directory. /name is in the root directory, and a bare name is in this one.
   parent="${found%/*}"
-  [[ -n "$parent" && "$parent" != "$found" ]] || parent="."
-  if [[ -d "$parent" && -d "$shims" && "$parent" -ef "$shims" ]]; then
-    return 0
+  if [[ "$parent" == "$found" ]]; then
+    parent="."
+  elif [[ -z "$parent" ]]; then
+    parent="/"
   fi
+  physically_within "$parent" "$shims" && return 0
   parent=$(normalize_dir "$parent")
   if [[ -d "$parent" && -d "$shims" && "$parent" -ef "$shims" ]]; then
     return 0
@@ -170,7 +184,7 @@ render_python_stub() {
 #!/usr/bin/env bash
 set -euo pipefail
 shims=${shims_q}
-$(declare -f normalize_dir path_entry_is_shim path_without_shims found_in_shims command_outside_shims)
+$(declare -f normalize_dir physically_within path_entry_is_shim path_without_shims found_in_shims command_outside_shims)
 blocked() {
   echo "error: Safe Chain is not set up, so ${cmd} -m \$1 is blocked; run bash ./scripts/setup-cloud-environment.sh" >&2
   exit 1

@@ -261,6 +261,42 @@ exit 0'
 if PATH="$shims/extra" real_tool uv; then
   fail "a command inside the shim directory was accepted"
 fi
+# A directory below a symlink to the shim directory is physically inside it.
+if PATH="$tmp/rt/shim-link/extra" real_tool uv; then
+  fail "a command below a symlink to the shim directory was accepted"
+fi
+found_in_shims "$tmp/rt/shim-link/extra/uv" "$shims" \
+  || fail "a command below a symlink to the shim directory was not placed in the shim directory"
+# That PATH entry is dropped, so it does not hide a real tool that comes after it.
+write_exec "$tmp/rt/uv-bin/uv" '#!/bin/sh
+exit 0'
+if ! PATH="$tmp/rt/shim-link/extra:$tmp/rt/uv-bin" real_tool uv; then
+  fail "a PATH entry below a symlink to the shim directory hid the real tool after it"
+fi
+# The shim directory is spelled through a symlinked home, and the PATH entry through the real one.
+mkdir -p "$tmp/rt/real-home/.safe-chain/shims/extra"
+ln -s "$tmp/rt/real-home" "$tmp/rt/home-link"
+write_exec "$tmp/rt/real-home/.safe-chain/shims/extra/uv" '#!/bin/sh
+exit 0'
+SAFE_CHAIN_SHIMS="$tmp/rt/home-link/.safe-chain/shims"
+if PATH="$tmp/rt/real-home/.safe-chain/shims/extra" real_tool uv; then
+  fail "a command below the shim directory of a symlinked home was accepted"
+fi
+if PATH="$tmp/rt/real-home/.safe-chain/shims/extra/../extra" real_tool uv; then
+  fail "a dot-dot spelling below the shim directory of a symlinked home was accepted"
+fi
+SAFE_CHAIN_SHIMS="$shims"
+# A sibling of the shim directory is outside it, also through the symlink.
+expect_tool "$tmp/rt/shim-link/../bin" "parent of a symlink to the shim directory"
+(
+  cd "$shims"
+  # /pnpm is in the root directory. A bare name is in the working directory.
+  if found_in_shims /pnpm "$shims"; then
+    fail "a command in the root directory was placed in the shim directory"
+  fi
+  found_in_shims pnpm "$shims" \
+    || fail "a bare command name was not placed in the working directory"
+)
 
 # The shim path is not a glob. shim[s] must not remove a different directory named shims.
 glob_root="$tmp/rt/glob"
