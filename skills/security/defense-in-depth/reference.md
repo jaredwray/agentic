@@ -211,8 +211,8 @@ the lockfile's directory, where that pin applies. When the pnpm that would run i
 including one left on PATH by an earlier run, a lockfile whose directory and ancestors have no such
 pin fails closed instead of using Corepack's default release. `COREPACK_ENABLE_PROJECT_SPEC=0`
 makes Corepack use that default everywhere, so the script fails closed on it too. If `uv` or `poetry`
-is missing, the script fails closed before downloading Safe Chain and does not install either tool
-with `pipx`. It runs the
+is missing, the script fails closed before enabling Corepack or downloading Safe Chain and does
+not install either tool with `pipx`. It runs the
 pinned installer from `/` so an in-repo `.nvmrc` cannot make
 NVM's optional legacy scan return 3. The template snapshot is already 7-day-aged; refresh of
 that pin later is `dependency-management`, not this item.

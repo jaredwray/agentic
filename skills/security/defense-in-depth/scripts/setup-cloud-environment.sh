@@ -584,6 +584,19 @@ main() {
     exit 1
   fi
 
+  # Do not pipx-install uv or poetry. A pin would still leave their dependencies unpinned.
+  # Refuse before Corepack writes a pnpm into ~/.safe-chain/bin, before the installer
+  # download, and before PATH is written into shell rc files.
+  for tool in uv poetry; do
+    if ! lockfile=$(first_lock "${tool}.lock"); then
+      continue
+    fi
+    if ! real_tool "$tool"; then
+      echo "error: ${tool} is required on PATH to install from ${lockfile}" >&2
+      exit 1
+    fi
+  done
+
   if first_lock pnpm-lock.yaml >/dev/null; then
     # A pnpm already in ~/.safe-chain/bin is the one that runs after PATH is
     # prepended, even when another pnpm is earlier on PATH right now.
@@ -598,6 +611,7 @@ main() {
     elif ! real_tool pnpm \
       && command -v corepack >/dev/null \
       && pnpm_package_manager_declared; then
+      require_corepack_project_spec
       mkdir -p "$SAFE_CHAIN_BIN"
       corepack enable --install-directory "$SAFE_CHAIN_BIN" pnpm
       export PATH="${SAFE_CHAIN_BIN}:${PATH}"
@@ -622,18 +636,6 @@ main() {
       done
     fi
   fi
-
-  # Do not pipx-install uv or poetry. A pin would still leave their dependencies unpinned.
-  # Refuse before the installer download and before PATH is written into shell rc files.
-  for tool in uv poetry; do
-    if ! lockfile=$(first_lock "${tool}.lock"); then
-      continue
-    fi
-    if ! real_tool "$tool"; then
-      echo "error: ${tool} is required on PATH to install from ${lockfile}" >&2
-      exit 1
-    fi
-  done
 
   installer=$(mktemp)
   trap 'rm -f "$installer"' EXIT

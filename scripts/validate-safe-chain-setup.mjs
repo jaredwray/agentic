@@ -1529,6 +1529,45 @@ try {
   rmSync(persistedShimPinnedDir, { recursive: true, force: true });
 }
 
+// A refusal must come before Corepack writes a pnpm into ~/.safe-chain/bin. Each case has a
+// hashed pin and no pnpm, so only the named condition stops the bootstrap.
+for (const [name, lockfile, extraEnv, message] of [
+  ['a missing uv', 'api/uv.lock', {}, /uv is required/],
+  ['COREPACK_ENABLE_PROJECT_SPEC=0', null, { COREPACK_ENABLE_PROJECT_SPEC: '0' }, /COREPACK_ENABLE_PROJECT_SPEC=0/],
+]) {
+  const refusalDir = mkdtempSync(join(tmpdir(), 'safe-chain-corepack-refusal-'));
+  try {
+    const home = join(refusalDir, 'home');
+    const repo = join(refusalDir, 'repo');
+    const bin = join(refusalDir, 'bin');
+    const pnpmLog = join(refusalDir, 'pnpm.log');
+    for (const d of [home, bin, join(repo, 'api')]) mkdirSync(d, { recursive: true });
+    writeFileSync(pnpmLog, '');
+    writeFileSync(join(repo, 'pnpm-lock.yaml'), '');
+    writeFileSync(join(repo, 'package.json'), JSON.stringify({ name: 'root', packageManager: PNPM_PIN }));
+    if (lockfile) writeFileSync(join(repo, lockfile), '');
+    const git = (...args) => spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8' });
+    if (git('init', '-q').status !== 0 || git('add', '-A').status !== 0) {
+      err('corepack refusal fixture: git init failed');
+    }
+    writeCorepackPnpm(bin, pnpmLog);
+    writeFakeInstaller(bin);
+    const systemPath = writeSystemTools(join(refusalDir, 'tools'));
+    const result = runBootstrap({ home, cwd: repo, pathDir: bin, systemPath, extraEnv });
+    const out = `${result.stderr}${result.stdout}`;
+    if (result.status === 0 || !message.test(out)) {
+      err(`setup-cloud-environment.sh must fail closed on ${name} in a Corepack repo (got ${result.status}: ${out})`);
+    }
+    if (existsSync(join(home, '.safe-chain/bin/pnpm')) || readFileSync(pnpmLog, 'utf8').trim() !== '') {
+      err(
+        `setup-cloud-environment.sh must refuse ${name} before Corepack installs or runs pnpm (got: ${readFileSync(pnpmLog, 'utf8')})`,
+      );
+    }
+  } finally {
+    rmSync(refusalDir, { recursive: true, force: true });
+  }
+}
+
 // A pip-tools root has no lockfile the bootstrap can install from: it gets the shims and nothing else.
 const requirementsDir = mkdtempSync(join(tmpdir(), 'safe-chain-requirements-'));
 try {
