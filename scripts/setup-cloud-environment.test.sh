@@ -469,6 +469,19 @@ git -C "$repo" add \
   if package_manager_applies mmm; then
     fail "a URL packageManager was accepted"
   fi
+  # The same rejections when the hash has the full 128 characters.
+  printf '%s\n' "{\"name\":\"mmm\",\"packageManager\":\"pnpm@https://evil.example/pnpm.tgz?x=1+sha512.${pnpm_pin#*sha512.}\"}" > mmm/package.json
+  if package_manager_applies mmm; then
+    fail "a URL packageManager with a 128-character hash was accepted"
+  fi
+  printf '%s\n' "{\"name\":\"mmm\",\"packageManager\":\"${pnpm_pin%a}g\"}" > mmm/package.json
+  if package_manager_applies mmm; then
+    fail "a 128-character sha512 hash with a non-hex character was accepted"
+  fi
+  printf '%s\n' "{\"name\":\"mmm\",\"packageManager\":\"${pnpm_pin%a}A\"}" > mmm/package.json
+  if package_manager_applies mmm; then
+    fail "a 128-character sha512 hash with an uppercase character was accepted"
+  fi
   printf '%s\n' "{\"name\":\"mmm\",\"packageManager\":\"${pnpm_pin}\"}" > mmm/package.json
   printf '%s\n' "{\"name\":\"root\",\"packageManager\":\"${pnpm_pin}\"}" > package.json
   printf '%s\n' '{"name":"aaa","packageManager":"pnpm@9.0.0"}' > aaa/package.json
@@ -494,6 +507,32 @@ git -C "$repo" add \
     || fail "a root packageManager should apply at the repo root"
   pnpm_package_manager_declared \
     || fail "every pnpm lockfile inherits a pin, so Corepack may be enabled"
+
+  # Corepack does not read the package.json of an installed package, in node_modules/<name>
+  # or node_modules/@<scope>/<name>. It reads the one in a directory below that package.
+  mkdir -p node_modules/dep/sub node_modules/@scope/dep
+  printf '%s\n' '{"name":"dep","packageManager":"pnpm@9.0.0"}' > node_modules/dep/package.json
+  printf '%s\n' '{"name":"@scope/dep","packageManager":"yarn@4.9.0"}' > node_modules/@scope/dep/package.json
+  printf '%s\n' '{"name":"sub","packageManager":"pnpm@9.0.0"}' > node_modules/dep/sub/package.json
+  package_manager_applies node_modules/dep \
+    || fail "an installed package should inherit the root pin, whatever its own packageManager is"
+  package_manager_applies node_modules/@scope/dep \
+    || fail "a scoped installed package should inherit the root pin"
+  if package_manager_applies node_modules/dep/sub; then
+    fail "an unhashed packageManager below an installed package inherited the root pin"
+  fi
+  printf '%s\n' '{"name":"root"}' > package.json
+  printf '%s\n' "{\"name\":\"dep\",\"packageManager\":\"${pnpm_pin}\"}" > node_modules/dep/package.json
+  printf '%s\n' "{\"name\":\"@scope/dep\",\"packageManager\":\"${pnpm_pin}\"}" > node_modules/@scope/dep/package.json
+  printf '%s\n' "{\"name\":\"sub\",\"packageManager\":\"${pnpm_pin}\"}" > node_modules/dep/sub/package.json
+  if package_manager_applies node_modules/dep; then
+    fail "a pin in an installed package was accepted; Corepack does not read it"
+  fi
+  if package_manager_applies node_modules/@scope/dep; then
+    fail "a pin in a scoped installed package was accepted; Corepack does not read it"
+  fi
+  package_manager_applies node_modules/dep/sub \
+    || fail "a pin in a directory below an installed package should apply there"
 )
 
 # No root lockfile: first_lock returns the first nested match, and a later directory still counts.

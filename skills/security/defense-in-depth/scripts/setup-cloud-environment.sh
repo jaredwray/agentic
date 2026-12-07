@@ -477,7 +477,8 @@ first_lock() {
 }
 
 # Print the top-level packageManager when it is pnpm@<semver>+sha512.<128 hex>.
-# Exit 1 when that field is absent or empty: the caller keeps walking ancestors.
+# Exit 1 when that field is absent or empty, or when Corepack does not read this file:
+# the caller keeps walking ancestors.
 # Exit 2 when the file is not JSON, or the field is set and is not that pin.
 # Corepack stops at the first packageManager field, so a nearer unhashed pnpm,
 # a Yarn value, or a URL locator must not inherit an ancestor pin.
@@ -488,6 +489,13 @@ pnpm_package_manager_spec() {
   command -v node >/dev/null 2>&1 || return 1
   node --eval '
     const fs = require("fs");
+    const path = require("path");
+    let dir;
+    try { dir = fs.realpathSync(path.dirname(path.resolve(process.argv[1]))); }
+    catch { process.exit(2); }
+    // Corepack skips the package.json of an installed package: node_modules/<name>
+    // and node_modules/@<scope>/<name>. A pin there does not select pnpm.
+    if (/[\\/]node_modules[\\/](@[^\\/]*[\\/])?([^@\\/][^\\/]*)$/.test(dir)) process.exit(1);
     let data;
     try { data = JSON.parse(fs.readFileSync(process.argv[1], "utf8")); }
     catch { process.exit(2); }
@@ -547,6 +555,15 @@ package_manager_applies() {
   done
 }
 
+# Corepack reads packageManager unless COREPACK_ENABLE_PROJECT_SPEC is 0. With 0 it runs
+# its default pnpm in every directory, so no pin applies.
+require_corepack_project_spec() {
+  if [[ "${COREPACK_ENABLE_PROJECT_SPEC:-}" == 0 ]]; then
+    echo "error: COREPACK_ENABLE_PROJECT_SPEC=0 makes Corepack ignore packageManager; refusing to run Corepack's default pnpm" >&2
+    exit 1
+  fi
+}
+
 main() {
   local git_root requirements lockfile dir tool corepack_pnpm=""
 
@@ -595,6 +612,7 @@ main() {
     # Corepack's shim uses a default release when the working directory and its
     # ancestors declare no packageManager. Do not run that default.
     if [[ -n "$corepack_pnpm" ]]; then
+      require_corepack_project_spec
       for lockfile in ${lockfiles[@]+"${lockfiles[@]}"}; do
         [[ "${lockfile##*/}" == pnpm-lock.yaml ]] || continue
         if ! package_manager_applies "$(dirname "$lockfile")"; then

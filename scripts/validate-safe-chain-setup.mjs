@@ -1506,6 +1506,25 @@ try {
       `setup-cloud-environment.sh must keep using a persisted Corepack pnpm when a hashed pin applies (got ${result.status}: ${calls}${out})`,
     );
   }
+  // COREPACK_ENABLE_PROJECT_SPEC=0 makes Corepack ignore that pin and run its default release.
+  writeFileSync(pnpmLog, '');
+  const ignored = runBootstrap({
+    home,
+    cwd: repo,
+    pathDir: bin,
+    extraEnv: { COREPACK_ENABLE_PROJECT_SPEC: '0' },
+  });
+  const ignoredOut = `${ignored.stderr}${ignored.stdout}`;
+  if (ignored.status === 0 || !/COREPACK_ENABLE_PROJECT_SPEC=0/.test(ignoredOut)) {
+    err(
+      `setup-cloud-environment.sh must refuse a Corepack pnpm when COREPACK_ENABLE_PROJECT_SPEC=0 (got ${ignored.status}: ${ignoredOut})`,
+    );
+  }
+  if (readFileSync(pnpmLog, 'utf8').trim() !== '') {
+    err(
+      `setup-cloud-environment.sh must not run a Corepack pnpm when COREPACK_ENABLE_PROJECT_SPEC=0 (got: ${readFileSync(pnpmLog, 'utf8')})`,
+    );
+  }
 } finally {
   rmSync(persistedShimPinnedDir, { recursive: true, force: true });
 }
