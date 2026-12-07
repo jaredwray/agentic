@@ -205,6 +205,16 @@ git -C "$repo" add \
   [[ "$got" == "packages/web/uv.lock" ]] || fail "first_lock uv.lock got [$got]"
   pnpm_package_manager_declared \
     || fail "packageManager on a non-root lockfile was ignored"
+  package_manager_applies mmm \
+    || fail "packageManager in mmm should apply to mmm"
+  if package_manager_applies . || package_manager_applies aaa; then
+    fail "a nested packageManager must not apply to the repo root or to aaa"
+  fi
+  printf '%s\n' '{"name":"root","packageManager":"pnpm@11.3.0"}' > package.json
+  package_manager_applies aaa \
+    || fail "a root packageManager should apply to a nested lockfile directory"
+  package_manager_applies . \
+    || fail "a root packageManager should apply at the repo root"
 )
 
 # No root lockfile: first_lock returns the first nested match, and a later directory still counts.

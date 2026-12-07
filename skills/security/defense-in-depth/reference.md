@@ -201,8 +201,11 @@ non-interactive shell, so those only help an already-open terminal (`source ~/.b
 one-off run). If `pnpm` is missing and any discovered `pnpm-lock.yaml` directory has `packageManager`
 in `package.json`, the script enables Corepack's `pnpm` shim into `~/.safe-chain/bin`
 (`--install-directory`) so it does not EACCES on the javascript-node image's root-owned
-`/usr/local/bin`. If `uv` or `poetry` is missing, the script fails closed. It does not install
-either tool with `pipx`. It runs the pinned installer from `/` so an in-repo `.nvmrc` cannot make
+`/usr/local/bin`. Each pnpm command runs in the lockfile's directory, where that pin applies.
+When the shim is the only pnpm, a lockfile whose directory and ancestors declare no
+`packageManager` fails closed instead of using Corepack's default release. If `uv` or `poetry`
+is missing, the script fails closed and does not install either tool with `pipx`. It runs the
+pinned installer from `/` so an in-repo `.nvmrc` cannot make
 NVM's optional legacy scan return 3. The template snapshot is already 7-day-aged; refresh of
 that pin later is `dependency-management`, not this item.
 

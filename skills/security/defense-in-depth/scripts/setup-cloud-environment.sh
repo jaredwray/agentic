@@ -234,19 +234,42 @@ first_lock() {
 
 # True when any pnpm lockfile's package.json declares packageManager.
 pnpm_package_manager_declared() {
-  local lockfile manifest
+  local lockfile
   for lockfile in ${lockfiles[@]+"${lockfiles[@]}"}; do
     [[ "${lockfile##*/}" == pnpm-lock.yaml ]] || continue
-    manifest="$(dirname "$lockfile")/package.json"
-    if [[ -f "$manifest" ]] && grep -q '"packageManager"' "$manifest"; then
-      return 0
-    fi
+    package_manager_applies "$(dirname "$lockfile")" && return 0
   done
   return 1
 }
 
+# True when dir, or an ancestor up to the repo root, declares packageManager.
+# Corepack walks that same path. A pin only in some other directory does not apply.
+package_manager_applies() {
+  local dir="${1:-.}"
+  local manifest
+  while true; do
+    if [[ "$dir" == "." || -z "$dir" ]]; then
+      manifest="package.json"
+      dir="."
+    else
+      manifest="${dir}/package.json"
+    fi
+    if [[ -f "$manifest" ]] && grep -q '"packageManager"' "$manifest"; then
+      return 0
+    fi
+    if [[ "$dir" == "." ]]; then
+      return 1
+    fi
+    if [[ "$dir" == */* ]]; then
+      dir="${dir%/*}"
+    else
+      dir="."
+    fi
+  done
+}
+
 main() {
-  local git_root requirements lockfile dir tool
+  local git_root requirements lockfile dir tool corepack_pnpm=""
 
   if [[ -n "${CLAUDE_ENV_FILE:-}" ]]; then
     seed_blocking_shims
@@ -272,11 +295,24 @@ main() {
       mkdir -p "$SAFE_CHAIN_BIN"
       corepack enable --install-directory "$SAFE_CHAIN_BIN" pnpm
       export PATH="${SAFE_CHAIN_BIN}:${PATH}"
+      corepack_pnpm=1
     fi
 
     if ! real_tool pnpm; then
       echo "error: pnpm is required on PATH before Safe Chain can wrap it" >&2
       exit 1
+    fi
+
+    # Corepack's shim uses a default release when the working directory and its
+    # ancestors declare no packageManager. Do not run that default.
+    if [[ -n "$corepack_pnpm" ]]; then
+      for lockfile in ${lockfiles[@]+"${lockfiles[@]}"}; do
+        [[ "${lockfile##*/}" == pnpm-lock.yaml ]] || continue
+        if ! package_manager_applies "$(dirname "$lockfile")"; then
+          echo "error: ${lockfile} has no packageManager in its directory or an ancestor; refusing to run Corepack's default pnpm" >&2
+          exit 1
+        fi
+      done
     fi
   fi
 
@@ -324,8 +360,12 @@ main() {
     dir=$(dirname "$lockfile")
     case "${lockfile##*/}" in
       pnpm-lock.yaml)
-        pnpm safe-chain-verify
-        (cd "$dir" && pnpm install --frozen-lockfile)
+        # Run in the lockfile directory so Corepack reads the pin that applies there.
+        (
+          cd "$dir"
+          pnpm safe-chain-verify
+          pnpm install --frozen-lockfile
+        )
         ;;
       uv.lock)
         uv safe-chain-verify

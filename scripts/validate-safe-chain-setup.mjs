@@ -1152,6 +1152,106 @@ exit 1`,
   rmSync(nestedPmDir, { recursive: true, force: true });
 }
 
+// Corepack's shim uses a default release at a directory with no packageManager. A nested pin must
+// not make the repo root run that default, and a nested install must run in the nested directory.
+function writeCorepackPnpm(bin, pnpmLog) {
+  const log = `${pnpmLog.replace(/'/g, `'\\''`)}`;
+  writeExec(
+    bin,
+    'corepack',
+    `prev=""
+for a in "$@"; do
+  if [ "$prev" = "--install-directory" ]; then
+    mkdir -p "$a"
+    printf '%s\\n' '#!/bin/sh
+printf "%s %s\\n" "$PWD" "$*" >> '"'"'${log}'"'"'
+exit 0' > "$a/pnpm"
+    chmod +x "$a/pnpm"
+    exit 0
+  fi
+  prev=$a
+done
+echo 'corepack enable missed --install-directory' >&2
+exit 1`,
+  );
+}
+
+const corepackDefaultDir = mkdtempSync(join(tmpdir(), 'safe-chain-corepack-default-'));
+try {
+  const home = join(corepackDefaultDir, 'home');
+  const repo = join(corepackDefaultDir, 'repo');
+  const bin = join(corepackDefaultDir, 'bin');
+  const pnpmLog = join(corepackDefaultDir, 'pnpm.log');
+  mkdirSync(home, { recursive: true });
+  mkdirSync(join(repo, 'mmm'), { recursive: true });
+  mkdirSync(bin);
+  writeFileSync(pnpmLog, '');
+  writeFileSync(join(repo, 'pnpm-lock.yaml'), '');
+  writeFileSync(join(repo, 'package.json'), JSON.stringify({ name: 'root' }));
+  writeFileSync(join(repo, 'mmm/pnpm-lock.yaml'), '');
+  writeFileSync(
+    join(repo, 'mmm/package.json'),
+    JSON.stringify({ name: 'mmm', packageManager: 'pnpm@11.3.0' }),
+  );
+  const git = (...args) => spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8' });
+  if (git('init', '-q').status !== 0 || git('add', '-A').status !== 0) {
+    err('corepack default fixture: git init failed');
+  }
+  writeCorepackPnpm(bin, pnpmLog);
+  writeFakeInstaller(bin);
+  const result = runBootstrap({ home, cwd: repo, pathDir: bin });
+  const out = `${result.stderr}${result.stdout}`;
+  const calls = readFileSync(pnpmLog, 'utf8');
+  if (result.status === 0 || !/no packageManager/.test(out)) {
+    err(
+      `setup-cloud-environment.sh must refuse Corepack's default pnpm for a root lock with no packageManager (got ${result.status}: ${out})`,
+    );
+  }
+  if (calls.trim() !== '') {
+    err(`setup-cloud-environment.sh must not run pnpm before that refusal (got: ${calls})`);
+  }
+} finally {
+  rmSync(corepackDefaultDir, { recursive: true, force: true });
+}
+
+const corepackNestedDir = mkdtempSync(join(tmpdir(), 'safe-chain-corepack-nested-'));
+try {
+  const home = join(corepackNestedDir, 'home');
+  const repo = join(corepackNestedDir, 'repo');
+  const bin = join(corepackNestedDir, 'bin');
+  const pnpmLog = join(corepackNestedDir, 'pnpm.log');
+  mkdirSync(home, { recursive: true });
+  mkdirSync(join(repo, 'mmm'), { recursive: true });
+  mkdirSync(bin);
+  writeFileSync(pnpmLog, '');
+  writeFileSync(join(repo, 'mmm/pnpm-lock.yaml'), '');
+  writeFileSync(
+    join(repo, 'mmm/package.json'),
+    JSON.stringify({ name: 'mmm', packageManager: 'pnpm@11.3.0' }),
+  );
+  const git = (...args) => spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8' });
+  if (git('init', '-q').status !== 0 || git('add', '-A').status !== 0) {
+    err('corepack nested fixture: git init failed');
+  }
+  writeCorepackPnpm(bin, pnpmLog);
+  writeFakeInstaller(bin);
+  const result = runBootstrap({ home, cwd: repo, pathDir: bin });
+  const out = `${result.stderr}${result.stdout}`;
+  const calls = readFileSync(pnpmLog, 'utf8');
+  if (result.status !== 0) {
+    err(`setup-cloud-environment.sh must install a nested pnpm root from its own directory (got ${result.status}: ${out})`);
+  }
+  const nested = join(repo, 'mmm');
+  if (!calls.includes(`${nested} safe-chain-verify`) || !calls.includes(`${nested} install --frozen-lockfile`)) {
+    err(`setup-cloud-environment.sh must run pnpm inside the directory that declares packageManager (got: ${calls})`);
+  }
+  if (calls.split('\n').some((line) => line.startsWith(`${repo} `))) {
+    err(`setup-cloud-environment.sh must not run pnpm at the repo root when the pin is nested (got: ${calls})`);
+  }
+} finally {
+  rmSync(corepackNestedDir, { recursive: true, force: true });
+}
+
 // A pip-tools root has no lockfile the bootstrap can install from: it gets the shims and nothing else.
 const requirementsDir = mkdtempSync(join(tmpdir(), 'safe-chain-requirements-'));
 try {
