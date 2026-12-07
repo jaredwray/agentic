@@ -779,7 +779,8 @@ done
 echo 'Error: EACCES: permission denied, symlink ../lib/node_modules/corepack/dist/pnpm.js -> /usr/local/bin/pnpm' >&2
 exit 1`,
   );
-  const result = runBootstrap({ home, cwd: corepackDir, pathDir: bin });
+  const systemPath = writeSystemTools(join(corepackDir, 'tools'));
+  const result = runBootstrap({ home, cwd: corepackDir, pathDir: bin, systemPath });
   const out = `${result.stderr}${result.stdout}`;
   const logged = readFileSync(log, 'utf8');
   if (!logged.includes('--install-directory') || !logged.includes('.safe-chain/bin') || !/\bpnpm\b/.test(logged)) {
@@ -1054,7 +1055,7 @@ exit 0' > "$out"`,
 }
 
 // A directory that holds only the system utilities the bootstrap needs, for a case that depends
-// on a tool being absent: /usr/bin on a developer machine or a CI image may have pipx or uv.
+// on a tool being absent: /usr/bin on a developer machine or a CI image may have pnpm, pipx or uv.
 function writeSystemTools(dir) {
   mkdirSync(dir, { recursive: true });
   for (const tool of ['bash', 'sh', 'env', 'cat', 'mktemp', 'rm', 'dirname', 'mkdir', 'grep', 'chmod', 'git']) {
@@ -1252,7 +1253,8 @@ try {
     err('non-pnpm packageManager fixture: git init failed');
   }
   writeExec(bin, 'corepack', `printf '%s\\n' "$*" >> '${log.replace(/'/g, `'\\''`)}'; exit 0`);
-  const result = runBootstrap({ home, cwd: repo, pathDir: bin });
+  const systemPath = writeSystemTools(join(notPnpmDir, 'tools'));
+  const result = runBootstrap({ home, cwd: repo, pathDir: bin, systemPath });
   const out = `${result.stderr}${result.stdout}`;
   if (result.status === 0 || !/pnpm is required/.test(out)) {
     err(
@@ -1313,7 +1315,8 @@ try {
   }
   writeCorepackPnpm(bin, pnpmLog);
   writeFakeInstaller(bin);
-  const result = runBootstrap({ home, cwd: repo, pathDir: bin });
+  const systemPath = writeSystemTools(join(corepackDefaultDir, 'tools'));
+  const result = runBootstrap({ home, cwd: repo, pathDir: bin, systemPath });
   const out = `${result.stderr}${result.stdout}`;
   const calls = readFileSync(pnpmLog, 'utf8');
   if (result.status === 0 || !/pnpm is required/.test(out)) {
@@ -1349,7 +1352,8 @@ try {
   }
   writeCorepackPnpm(bin, pnpmLog);
   writeFakeInstaller(bin);
-  const result = runBootstrap({ home, cwd: repo, pathDir: bin });
+  const systemPath = writeSystemTools(join(corepackNestedDir, 'tools'));
+  const result = runBootstrap({ home, cwd: repo, pathDir: bin, systemPath });
   const out = `${result.stderr}${result.stdout}`;
   const calls = readFileSync(pnpmLog, 'utf8');
   if (result.status !== 0) {
@@ -1527,6 +1531,38 @@ try {
   }
 } finally {
   rmSync(persistedShimPinnedDir, { recursive: true, force: true });
+}
+
+// The same shim is the only pnpm, and ~/.safe-chain/bin is not on PATH yet. The bootstrap
+// adds that directory to PATH and installs with the shim when a hashed pin applies.
+const offPathShimDir = mkdtempSync(join(tmpdir(), 'safe-chain-off-path-shim-'));
+try {
+  const home = join(offPathShimDir, 'home');
+  const repo = join(offPathShimDir, 'repo');
+  const bin = join(offPathShimDir, 'bin');
+  const shimBin = join(home, '.safe-chain/bin');
+  const pnpmLog = join(offPathShimDir, 'pnpm.log');
+  for (const d of [repo, bin, shimBin]) mkdirSync(d, { recursive: true });
+  writeFileSync(pnpmLog, '');
+  writeFileSync(join(repo, 'pnpm-lock.yaml'), '');
+  writeFileSync(join(repo, 'package.json'), JSON.stringify({ name: 'root', packageManager: PNPM_PIN }));
+  const git = (...args) => spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8' });
+  if (git('init', '-q').status !== 0 || git('add', '-A').status !== 0) {
+    err('corepack shim off PATH fixture: git init failed');
+  }
+  writeLoggingTool(shimBin, 'pnpm', pnpmLog);
+  writeFakeInstaller(bin);
+  const systemPath = writeSystemTools(join(offPathShimDir, 'tools'));
+  const result = runBootstrap({ home, cwd: repo, pathDir: bin, systemPath });
+  const out = `${result.stderr}${result.stdout}`;
+  const calls = readFileSync(pnpmLog, 'utf8');
+  if (result.status !== 0 || !calls.includes('safe-chain-verify') || !calls.includes('install --frozen-lockfile')) {
+    err(
+      `setup-cloud-environment.sh must use a persisted Corepack pnpm that is not on PATH yet when a hashed pin applies (got ${result.status}: ${calls}${out})`,
+    );
+  }
+} finally {
+  rmSync(offPathShimDir, { recursive: true, force: true });
 }
 
 // A refusal must come before Corepack writes a pnpm into ~/.safe-chain/bin. Each case has a
