@@ -990,6 +990,15 @@ try {
     '-m pdb -mc continue pip install x',
     '-m runpy cProfile -m pip install x',
     '-m cProfile -m runpy pip install x',
+    '-m cProfile -mo out.prof pip install x',
+    '-m cProfile --sor cumtime -m pip install x',
+    '-m profile --o=out.prof -m pip install x',
+    '-m pdb --comm continue -m pip install x',
+    '-m pdb -m venv -m pip install x',
+    '-m pdb -c c -c c -m runpy x pip install x',
+    '-m trace --count --module pip install x',
+    '-m profiling.tracing -m pip install x',
+    '-m profiling.sampling run -m pip install x',
   ]) {
     const run = python(args);
     if (run.status === 0 || !/Safe Chain is not set up/.test(run.stderr)) {
@@ -1004,7 +1013,11 @@ try {
     '-m cProfile script.py',
     '-m profile -m pipdeptree',
     '-m pdb -c continue script.py',
+    '-m pdb -c continue script.py -m pip',
     '-m pdb -cm pip',
+    '-m trace --count -m script.py',
+    '-m trace --count script.py --module pip',
+    '-m profiling.sampling run script.py -m pip',
     '-m pipdeptree',
     '-c "import pip"',
     "-Xfoo=m pip.py",

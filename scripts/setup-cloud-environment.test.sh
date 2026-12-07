@@ -100,6 +100,46 @@ assert_blocked -m pdb -mc continue pip
 assert_blocked -m pdb -m -- pip
 assert_blocked -m runpy cProfile -m pip
 assert_blocked -m cProfile -m pdb -c continue -m uv
+# cProfile and profile read options with optparse: a short option cluster, an attached
+# or separate value, and any prefix of a long option that only one option has.
+assert_blocked -m cProfile -mo out.prof pip
+assert_blocked -m cProfile -ms cumtime pip
+assert_blocked -m cProfile -mm pip
+assert_blocked -m cProfile --sor cumtime -m pip
+assert_blocked -m cProfile --o=out.prof -m pip
+assert_blocked -m cProfile -m --sor cumtime pip
+assert_blocked -m profile --out out.prof -mm pip
+# pdb on Python 3.12 reads options with getopt, which takes a long option prefix.
+assert_blocked -m pdb --comm continue -m pip
+assert_blocked -m pdb --c=continue -m pip
+assert_blocked -m pdb -m --co continue pip
+assert_blocked -m pdb -m -c continue pip
+# pdb on Python 3.13 runs the module of the last -m, attached or separate.
+assert_blocked -m pdb -m venv -m pip
+assert_blocked -m pdb -mvenv -m pip
+assert_blocked -m pdb -m venv -mpip
+assert_blocked -m pdb -m venv -m=pip
+assert_blocked -m pdb -m venv --foo -m pdm
+assert_blocked -m pdb -m venv -m runpy pip
+assert_blocked -m cProfile -m pdb -m venv -m pip
+# pdb restarts a finished target, and each restart of runpy runs its next argument.
+assert_blocked -m pdb -m runpy -- pip
+assert_blocked -m pdb -c c -c c -m runpy x pip
+# trace runs a module with --module. Its -m is --missing.
+assert_blocked -m trace --count --module pip
+assert_blocked -m trace -c --mod pip
+assert_blocked -m trace -ct -C cover --ignore-module os --module pip
+assert_blocked -m trace -c -f counts --module runpy pip
+assert_blocked -m cProfile -m trace --count --module poetry
+assert_blocked -m runpy trace --count --module pip
+# Python 3.15 moved the profilers to the profiling package.
+assert_blocked -m profiling.tracing -m pip
+assert_blocked -m profiling.tracing.__main__ -mo out.prof pip
+assert_blocked -m profiling.sampling run -m pip
+assert_blocked -m profiling.sampling run -d 1 --mode wall --module uv
+assert_blocked -m profiling.sampling.__main__ run -am pip
+assert_blocked -m profiling.tracing.__init__ -m pip
+assert_blocked -m profiling.sampling.cli run -m pip
 
 assert_allowed -Xfoo=m pip.py
 assert_allowed -Wignore::m pip.py
@@ -118,6 +158,17 @@ assert_allowed -m profile -m pipdeptree
 assert_allowed -m pdb script.py
 assert_allowed -m pdb -c continue script.py
 assert_allowed -m pdb -cm pip
+assert_allowed -m pdb --command continue script.py -m pip
+assert_allowed -m pdb -- -m pip
+assert_allowed -m pdb -p 1 -m pip
+assert_allowed -m cProfile -s cumtime script.py -m pip
+assert_allowed -m trace --count -m script.py
+assert_allowed -m trace --count script.py --module pip
+assert_allowed -m trace --count --module venv --help
+assert_allowed -m profiling.tracing script.py -m pip
+assert_allowed -m profiling.sampling run script.py -m pip
+assert_allowed -m profiling.sampling run -m venv --help
+assert_allowed -m profiling.sampling attach 1234
 
 # Shim directory first, with a trailing slash, must still reach the real interpreter.
 # stub-sys holds bash for the shebang and does not hold python3.

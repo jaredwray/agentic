@@ -194,6 +194,54 @@ module_blocked() {
     pip|pip3|pipx|uv|poetry|pdm) blocked "\$1" ;;
   esac
 }
+# Set the options of a standard-library module that runs the module or script named in
+# its own arguments. Fail for any other module.
+#   launcher_flags   short options that take no value
+#   launcher_values  short options that take a value
+#   launcher_long    long options, with = after each one that takes a value
+#   launcher_module_short, launcher_module_long  the option that makes the target a module
+#   launcher_command  the subcommand that comes before the options
+#   launcher_module_anywhere  set when any argument after the module option can be the module
+launcher_options() {
+  launcher_command=""
+  launcher_module_short="m"
+  launcher_module_long=""
+  launcher_module_anywhere=""
+  case "\$1" in
+    cProfile|profile|profiling.tracing|profiling.tracing.__main__|profiling.tracing.__init__)
+      launcher_flags="hm"
+      launcher_values="os"
+      launcher_long="help outfile= sort="
+      ;;
+    pdb)
+      # Python 3.13 reads -m anywhere on the command line, with the module attached or
+      # separate, and the last one wins. pdb also restarts a finished target, and a
+      # restarted runpy runs its next argument.
+      launcher_module_anywhere=1
+      launcher_flags="hm"
+      launcher_values="c"
+      launcher_long="help command="
+      ;;
+    trace)
+      # -m is --missing. Only --module makes the target a module.
+      launcher_module_short=""
+      launcher_module_long="module"
+      launcher_flags="hctlTrRmsg"
+      launcher_values="fC"
+      launcher_long="help version count trace listfuncs trackcalls report no-report missing summary timing module file= coverdir= ignore-module= ignore-dir="
+      ;;
+    profiling.sampling|profiling.sampling.__main__|profiling.sampling.cli)
+      launcher_command="run"
+      launcher_module_long="module"
+      launcher_flags="hma"
+      launcher_values="rdol"
+      launcher_long="help module live sampling-rate= duration= all-threads realtime-stats native no-gc opcodes async-aware subprocesses blocking mode= async-mode= pstats collapsed flamegraph gecko heatmap diff-flamegraph= jsonl binary compression= output= browser sort= limit= no-summary"
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+}
 args=("\$@")
 i=0
 n=\${#args[@]}
@@ -229,8 +277,9 @@ while (( i < n )); do
           module="\${args[i+1]:-}"
           next_i=\$((i + 2))
         fi
-        # python -m runpy pip, python -m cProfile -m pip, python -m profile -m pip,
-        # and python -m pdb -m pip all run pip. Walk those launchers to the target.
+        # python -m runpy pip, python -m cProfile -m pip, python -m pdb -m pip, and
+        # python -m trace --module pip all run pip. Walk each launcher to the module it
+        # runs, reading its options the way its own parser does.
         while true; do
           case "\$module" in
             runpy|runpy.*)
@@ -240,128 +289,86 @@ while (( i < n )); do
               fi
               module="\${args[next_i]}"
               next_i=\$((next_i + 1))
-              ;;
-            cProfile|profile)
-              launcher_module=0
-              launcher_stop=0
-              while (( next_i < n && launcher_stop == 0 )); do
-                launcher_arg="\${args[next_i]}"
-                case "\$launcher_arg" in
-                  --)
-                    next_i=\$((next_i + 1))
-                    launcher_stop=1
-                    ;;
-                  -)
-                    launcher_stop=1
-                    ;;
-                  -m)
-                    launcher_module=1
-                    next_i=\$((next_i + 1))
-                    ;;
-                  -o|-s|--outfile|--sort)
-                    next_i=\$((next_i + 2))
-                    ;;
-                  --outfile=*|--sort=*)
-                    next_i=\$((next_i + 1))
-                    ;;
-                  -o*|-s*)
-                    next_i=\$((next_i + 1))
-                    ;;
-                  -*)
-                    launcher_stop=1
-                    ;;
-                  *)
-                    launcher_stop=1
-                    ;;
-                esac
-              done
-              if (( launcher_module && next_i < n )); then
-                module="\${args[next_i]}"
-                next_i=\$((next_i + 1))
-              else
-                break
-              fi
-              ;;
-            pdb)
-              launcher_module=0
-              launcher_stop=0
-              while (( next_i < n && launcher_stop == 0 )); do
-                launcher_arg="\${args[next_i]}"
-                case "\$launcher_arg" in
-                  --)
-                    next_i=\$((next_i + 1))
-                    launcher_stop=1
-                    ;;
-                  -)
-                    launcher_stop=1
-                    ;;
-                  --command)
-                    next_i=\$((next_i + 2))
-                    ;;
-                  --command=*)
-                    next_i=\$((next_i + 1))
-                    ;;
-                  --help)
-                    next_i=\$((next_i + 1))
-                    ;;
-                  -c)
-                    next_i=\$((next_i + 2))
-                    ;;
-                  -c*)
-                    next_i=\$((next_i + 1))
-                    ;;
-                  -m)
-                    launcher_module=1
-                    next_i=\$((next_i + 1))
-                    ;;
-                  -h)
-                    next_i=\$((next_i + 1))
-                    ;;
-                  -*)
-                    cluster="\${launcher_arg:1}"
-                    k=0
-                    pclen=\${#cluster}
-                    while (( k < pclen && launcher_stop == 0 )); do
-                      pc="\${cluster:k:1}"
-                      case "\$pc" in
-                        m)
-                          launcher_module=1
-                          k=\$((k + 1))
-                          ;;
-                        h)
-                          k=\$((k + 1))
-                          ;;
-                        c)
-                          prest="\${cluster:k+1}"
-                          if [[ -z "\$prest" ]]; then
-                            next_i=\$((next_i + 1))
-                          fi
-                          k=\$pclen
-                          ;;
-                        *)
-                          launcher_stop=1
-                          k=\$pclen
-                          ;;
-                      esac
-                    done
-                    next_i=\$((next_i + 1))
-                    ;;
-                  *)
-                    launcher_stop=1
-                    ;;
-                esac
-              done
-              if (( launcher_module && next_i < n )); then
-                module="\${args[next_i]}"
-                next_i=\$((next_i + 1))
-              else
-                break
-              fi
-              ;;
-            *)
-              break
+              continue
               ;;
           esac
+          launcher_options "\$module" || break
+          if [[ -n "\$launcher_command" ]]; then
+            [[ "\${args[next_i]:-}" == "\$launcher_command" ]] || break
+            next_i=\$((next_i + 1))
+          fi
+          first_i=\$next_i
+          runs_module=0
+          parsed=1
+          while (( parsed && next_i < n )); do
+            launcher_arg="\${args[next_i]}"
+            case "\$launcher_arg" in
+              --)
+                next_i=\$((next_i + 1))
+                break
+                ;;
+              --*)
+                # A long option matches by its full name or by a prefix only it has.
+                name="\${launcher_arg#--}"
+                name="\${name%%=*}"
+                match=""
+                matches=0
+                for long in \$launcher_long; do
+                  if [[ "\${long%=}" == "\$name" ]]; then
+                    match="\$long"
+                    matches=1
+                    break
+                  fi
+                  if [[ "\${long%=}" == "\$name"* ]]; then
+                    match="\$long"
+                    matches=\$((matches + 1))
+                  fi
+                done
+                if (( matches != 1 )); then
+                  parsed=0
+                elif [[ "\$match" == *= && "\$launcher_arg" != *=* ]]; then
+                  next_i=\$((next_i + 2))
+                else
+                  [[ "\$match" != "\$launcher_module_long" ]] || runs_module=1
+                  next_i=\$((next_i + 1))
+                fi
+                ;;
+              -?*)
+                k=1
+                while (( k < \${#launcher_arg} )); do
+                  opt="\${launcher_arg:k:1}"
+                  k=\$((k + 1))
+                  if [[ "\$launcher_values" == *"\$opt"* ]]; then
+                    # The value is the rest of this argument, or else the next argument.
+                    (( k < \${#launcher_arg} )) || next_i=\$((next_i + 1))
+                    break
+                  elif [[ "\$launcher_flags" == *"\$opt"* ]]; then
+                    [[ "\$opt" != "\$launcher_module_short" ]] || runs_module=1
+                  else
+                    parsed=0
+                    break
+                  fi
+                done
+                next_i=\$((next_i + 1))
+                ;;
+              *)
+                break
+                ;;
+            esac
+          done
+          (( runs_module )) || break
+          if [[ -n "\$launcher_module_anywhere" ]]; then
+            while (( first_i < n )); do
+              launcher_arg="\${args[first_i]#-m}"
+              module_blocked "\${launcher_arg#=}"
+              first_i=\$((first_i + 1))
+            done
+            break
+          fi
+          # An option the launcher does not have makes it exit before it runs anything.
+          (( parsed && next_i < n )) || break
+          module="\${args[next_i]}"
+          next_i=\$((next_i + 1))
         done
         if [[ -n "\$module" ]]; then
           module_blocked "\$module"
