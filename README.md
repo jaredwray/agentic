@@ -104,7 +104,7 @@ It lives one level under `skills/` because it is used often.
 
 | Skill | Does |
 |---|---|
-| `code-review` | Staff-engineer review of a diff/branch/PR — bugs, perf, security, architecture, each finding cited with a fix. |
+| `code-review` | Staff-engineer review of a diff/branch/PR — first screens it, without running it, for an attack (supply-chain injection, CI tampering, obfuscated payloads, backdoors), then bugs, perf, security, architecture, each finding cited with a fix. |
 | `codebase-audit` | Adversarial audit of a whole repo or one subsystem — the invariants the code relies on, then the correctness failures, scaling cliffs, and structural flaws that break them, each with a trigger and how it was established, a stated coverage table, and a ranked fix order. |
 | `debug` | Diagnose a bug before fixing — ranked hypotheses, evidence, a minimal isolating test. |
 | `performance` | Diagnose a slow path before optimizing — bottleneck classification and a ranked win list. |
