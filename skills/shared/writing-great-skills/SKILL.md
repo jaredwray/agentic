@@ -63,8 +63,9 @@ The description is the only thing the model sees when deciding whether to reach 
   dependency, defense-in-depth, SEO, project-templates, viral-launch). Set
   `disable-model-invocation: true` so they fire **only** when explicitly invoked — a release loop or
   launch pipeline must never auto-start from a vague prompt. CI enforces this for every skill under
-  `release-ops/`, `security/`, `growth/`, and `project-setup/`, and for the `dependency-management`
-  skill at the `skills/` root.
+  `release-ops/`, `security/`, `growth/`, and `project-setup/`, and by name for an orchestration
+  skill that lives elsewhere: `dependency-management` at the `skills/` root and `issue-review` in
+  `engineering/`.
 
 ## Body structure (lean, with on-demand detail)
 
@@ -158,6 +159,6 @@ node scripts/validate-skills.mjs
 It checks: required frontmatter and kebab-case name matching the folder; the description budget;
 unique names; that every relative link and `reference.md`/`scripts/` pointer resolves; that
 supporting files aren't orphaned; that orchestration skills (category
-directories and the `dependency-management` skill at the `skills/` root) are manual-only; that staged
+directories and the skills held to it by name) are manual-only; that staged
 publishing in skills uses `pnpm stage publish` (pnpm ≥ 11.3), not
 the npm CLI; and that those tarball paths are prefixed with `./` and include `--no-git-checks`.

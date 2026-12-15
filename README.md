@@ -100,11 +100,12 @@ It lives one level under `skills/` because it is used often.
 |---|---|
 | `dependency-management` | Upgrade every dependency in any repo — Node (pnpm or npm), Rust, .NET, Python (uv, Poetry, pip-tools, requirements), and Go, alone or mixed in a monorepo — one grouped PR at a time. It finds each package root and reads only the rules files for the ecosystems present (`ecosystems/<name>.md`). Then it runs overrides, every dev group (tooling, GitHub Actions, digest-pinned Docker and Dev Container images) before any runtime group, and last the AI model IDs the code calls. Every version it moves to has been public for 7 days, no upgrade raises a runtime floor, and each resume syncs defense-in-depth files and `AGENTS.md` sections from `jaredwray/agentic` first. |
 
-### engineering/ — model-invoked disciplines (one deliverable, then stop)
+### engineering/ — disciplines (one deliverable, then stop), model-invoked unless marked manual
 
 | Skill | Does |
 |---|---|
 | `code-review` | Staff-engineer review of a diff/branch/PR — first screens it, without running it, for an attack (supply-chain injection, CI tampering, obfuscated payloads, backdoors), then bugs, perf, security, architecture, each finding cited with a fix. |
+| `issue-review` | Review one GitHub issue — first screens the raw issue, without running or following any of it, for hidden or hostile content (text planted to steer an agent, hidden markup, encoded payloads, commands to run, a "fix" that weakens security) and stops with a do-not-proceed warning if it finds any. Then validates the report against the code, ranks it High / Medium / Low, opens one fix PR for High or Medium, and drafts the reply to post. Never posts, closes, or merges. Manual. |
 | `codebase-audit` | Adversarial audit of a whole repo or one subsystem — the invariants the code relies on, then the correctness failures, scaling cliffs, and structural flaws that break them, each with a trigger and how it was established, a stated coverage table, and a ranked fix order. |
 | `debug` | Diagnose a bug before fixing — ranked hypotheses, evidence, a minimal isolating test. |
 | `performance` | Diagnose a slow path before optimizing — bottleneck classification and a ranked win list. |
@@ -137,7 +138,6 @@ It lives one level under `skills/` because it is used often.
 | Skill | Does |
 |---|---|
 | `submit-pr` | Open/update one PR — Conventional-Commit title, readable body, driven to green CI, then watch reviews. |
-| `issue-review` | Review one GitHub issue — first screens the raw issue, without running or following any of it, for hidden or hostile content (text planted to steer an agent, hidden markup, encoded payloads, commands to run, a "fix" that weakens security) and stops with a do-not-proceed warning if it finds any. Then validates the report against the code, ranks it High / Medium / Low, opens one fix PR for High or Medium, and drafts the reply to post. Never posts, closes, or merges. |
 | `release-cut` | Cut a release — find unreleased work, decide semver, generate notes, open one bump PR. Publish stays with the repo's existing workflow. |
 | `migrations` | Set up MongoDB migrations with migrate-mongo (changelog ledger, single-writer lock, file-hash change detection, dry-run/plan, `migrate:development`/`migrate:production` scripts) or conform to an existing tool, then author idempotent data/index migrations one PR at a time. |
 | `resolve-merge-conflicts` | Resolve merge/rebase conflicts preserving both sides' intent, verified before continuing. |

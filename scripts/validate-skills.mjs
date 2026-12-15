@@ -12,7 +12,7 @@
 //     `reference.md`/`scripts/` pointer in a SKILL.md resolves to a real file (no orphans either way).
 //  7. Orchestration skills set `disable-model-invocation: true` so a mutating/expensive loop
 //     never auto-fires. That is every skill under release-ops, security, growth, and
-//     project-setup, plus the dependency-management skill at the skills/ root.
+//     project-setup, plus the skills named in MANUAL_SKILLS.
 //  8. `pnpm publish` / `pnpm stage publish` (and leftover `npm publish`) tarball args in skills/
 //     are prefixed with `./`. `pnpm stage publish` of a `.tgz` also passes `--no-git-checks`.
 //  9. Skills do not tell agents to `npm stage publish` — pnpm ≥ 11.3 is the staged-publish CLI.
@@ -28,9 +28,10 @@ import { parseFrontmatter } from './lib/frontmatter.mjs';
 
 const DESC_BUDGET = 1024;
 const ORCHESTRATION = new Set(['release-ops', 'security', 'growth', 'project-setup']);
-// Used often, so it lives at skills/<name>/ (the default one-level scan) instead of a category.
-// It is still an orchestration skill and stays manual-only.
-const ROOT_ORCHESTRATION = new Set(['dependency-management']);
+// Orchestration skills that live outside an orchestration category, held to manual-only by name.
+// dependency-management is used often, so it lives at skills/<name>/. issue-review opens pull
+// requests, and lives in engineering/ beside the disciplines it hands off to.
+const MANUAL_SKILLS = new Set(['dependency-management', 'issue-review']);
 // Skills that read one rules file per ecosystem or store present. `rulesDir` holds the rules files;
 // `sections` are the headings every one of them has.
 const RULES_FILE_SKILLS = [
@@ -162,11 +163,11 @@ function validateSkill(file, seenNames) {
   }
 
   // 8. orchestration skills must be manual-only
-  const orchestration =
-    (category && ORCHESTRATION.has(category)) || (!category && ROOT_ORCHESTRATION.has(folderName));
+  const inOrchestrationCategory = category !== null && ORCHESTRATION.has(category);
+  const orchestration = inOrchestrationCategory || MANUAL_SKILLS.has(folderName);
   if (orchestration && !MODEL_INVOCABLE_EXCEPTIONS.has(data.name)) {
     if (data['disable-model-invocation'] !== true) {
-      const where = category ? `orchestration category "${category}"` : 'the skills/ root';
+      const where = inOrchestrationCategory ? `orchestration category "${category}"` : 'the manual-only list';
       err(file, `skill in ${where} must set \`disable-model-invocation: true\``);
     }
   }
