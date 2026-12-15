@@ -60,11 +60,12 @@ The description is the only thing the model sees when deciding whether to reach 
   (review, debug, test, explain, ADRs, design vocabulary). Leave them **model-invoked** so the agent
   reaches for them automatically.
 - **Orchestration skills** mutate the repo, open PRs, or run expensive pipelines (release,
-  dependency, defense-in-depth, SEO, project-templates, viral-launch). Set
+  dependency, defense-in-depth, SEO, project-templates, viral-launch, feature scaffolds). Set
   `disable-model-invocation: true` so they fire **only** when explicitly invoked — a release loop or
   launch pipeline must never auto-start from a vague prompt. CI enforces this for every skill under
-  `release-ops/`, `security/`, `growth/`, and `project-setup/`, and for the `dependency-management`
-  skill at the `skills/` root.
+  `release-ops/`, `security/`, `growth/`, `project-setup/`, and `features/`, and by name for an
+  orchestration skill that lives elsewhere: `dependency-management` at the `skills/` root and
+  `issue-review` in `engineering/`.
 
 ## Body structure (lean, with on-demand detail)
 
@@ -83,8 +84,7 @@ from the workflow step that needs them ("render per `reference.md` § 1") so the
 Reuse the `shared/` skills instead of restating conventions: the one-PR loop
 (`shipping-conventions`), PR titles/bodies and review replies (`pr-conventions`),
 `DEFENSE_IN_DEPTH.md` status tracking (`security-status-tracking`), AI model lookup and
-recommendation (`ai-model-discovery`), the refresh of files copied from this repo
-(`agentic-upstream-sync`).
+recommendation (`ai-model-discovery`).
 
 **Cross-references.** Refer to *another* skill by its name in backticks (e.g. "defer to the
 `code-review` skill"), not by a relative file path — paths are fragile across the category tree and
@@ -158,6 +158,6 @@ node scripts/validate-skills.mjs
 It checks: required frontmatter and kebab-case name matching the folder; the description budget;
 unique names; that every relative link and `reference.md`/`scripts/` pointer resolves; that
 supporting files aren't orphaned; that orchestration skills (category
-directories and the `dependency-management` skill at the `skills/` root) are manual-only; that staged
+directories and the skills held to it by name) are manual-only; that staged
 publishing in skills uses `pnpm stage publish` (pnpm ≥ 11.3), not
 the npm CLI; and that those tarball paths are prefixed with `./` and include `--no-git-checks`.

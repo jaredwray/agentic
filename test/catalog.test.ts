@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { catalog, loadCatalog } from '../src/catalog.js';
-import { ROOT, SKILLS_DIR, skillFiles, skillRoots } from '../scripts/lib/skill-files.mjs';
+import { SKILLS_DIR, skillFiles, skillRoots } from '../scripts/lib/skill-files.mjs';
 
 describe('catalog', () => {
   it('serves every skill folder on disk and no others', () => {
@@ -59,10 +59,17 @@ describe('catalog', () => {
   });
 
   it('does not include files outside a skill folder', () => {
-    const loose = relative(ROOT, `${SKILLS_DIR}/engineering/newrelic-to-signoz.md`);
-    expect(catalog.skills.some((skill) => skill.files.some((file) => file.rel.endsWith('newrelic-to-signoz.md')))).toBe(
-      false,
-    );
-    expect(loose.endsWith('newrelic-to-signoz.md')).toBe(true);
+    const skill = '---\nname: real\ndescription: x\n---\n';
+    const loaded = loadCatalog({
+      'group/real/SKILL.md': skill,
+      'group/real/reference.md': 'owned',
+      'group/loose.md': 'not a skill',
+      'loose.md': 'not a skill',
+    });
+    expect(loaded.skills.map((entry) => entry.folder)).toEqual(['group/real']);
+    expect(loaded.skills.flatMap((entry) => entry.files.map((file) => file.rel)).sort()).toEqual([
+      'group/real/SKILL.md',
+      'group/real/reference.md',
+    ]);
   });
 });

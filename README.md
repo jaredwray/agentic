@@ -98,13 +98,14 @@ It lives one level under `skills/` because it is used often.
 
 | Skill | Does |
 |---|---|
-| `dependency-management` | Upgrade every dependency in any repo — Node (pnpm or npm), Rust, .NET, Python (uv, Poetry, pip-tools, requirements), and Go, alone or mixed in a monorepo — one grouped PR at a time. It finds each package root and reads only the rules files for the ecosystems present (`ecosystems/<name>.md`). Then it runs overrides, every dev group (tooling, GitHub Actions, digest-pinned Docker and Dev Container images) before any runtime group, and last the AI model IDs the code calls. Every version it moves to has been public for 7 days, no upgrade raises a runtime floor, and each resume syncs defense-in-depth files and `AGENTS.md` sections from `jaredwray/agentic` first. |
+| `dependency-management` | Upgrade every dependency in any repo — Node (pnpm or npm), Rust, .NET, Python (uv, Poetry, pip-tools, requirements), and Go, alone or mixed in a monorepo — one grouped PR at a time. It finds each package root and reads only the rules files for the ecosystems present (`ecosystems/<name>.md`). Then it runs overrides, every dev group (tooling, GitHub Actions, digest-pinned Docker and Dev Container images) before any runtime group, and last the AI model IDs the code calls. Every version it moves to has been public for 7 days, and no upgrade raises a runtime floor. |
 
-### engineering/ — model-invoked disciplines (one deliverable, then stop)
+### engineering/ — disciplines (one deliverable, then stop), model-invoked unless marked manual
 
 | Skill | Does |
 |---|---|
 | `code-review` | Staff-engineer review of a diff/branch/PR — first screens it, without running it, for an attack (supply-chain injection, CI tampering, obfuscated payloads, backdoors), then bugs, perf, security, architecture, each finding cited with a fix. |
+| `issue-review` | Review one GitHub issue — first screens the raw issue, without running or following any of it, for hidden or hostile content (text planted to steer an agent, hidden markup, encoded payloads, commands to run, a "fix" that weakens security) and stops with a do-not-proceed warning if it finds any. Then validates the report against the code, ranks it High / Medium / Low, opens one fix PR for High or Medium, and drafts the reply to post. Never posts, closes, or merges. Manual. |
 | `codebase-audit` | Adversarial audit of a whole repo or one subsystem — the invariants the code relies on, then the correctness failures, scaling cliffs, and structural flaws that break them, each with a trigger and how it was established, a stated coverage table, and a ranked fix order. |
 | `debug` | Diagnose a bug before fixing — ranked hypotheses, evidence, a minimal isolating test. |
 | `performance` | Diagnose a slow path before optimizing — bottleneck classification and a ranked win list. |
@@ -117,6 +118,7 @@ It lives one level under `skills/` because it is used often.
 | `codebase-archaeology` | Map an unfamiliar codebase — entry points, main flow, safe first changes, risky areas. |
 | `codebase-design` | Shared design vocabulary (deep vs shallow, coupling, seams) other skills reach for. |
 | `explain` | Explain a concept in three layers — 30-second, 5-minute, and a deep dive. |
+| `requirements-interview` | The alignment interview — turn a vague request into an agreed spec before building. |
 
 ### mobile/ — model-invoked app-store disciplines (one deliverable, then stop)
 
@@ -137,9 +139,8 @@ It lives one level under `skills/` because it is used often.
 | Skill | Does |
 |---|---|
 | `submit-pr` | Open/update one PR — Conventional-Commit title, readable body, driven to green CI, then watch reviews. |
-| `issue-review` | Review one GitHub issue — first screens the raw issue, without running or following any of it, for hidden or hostile content (text planted to steer an agent, hidden markup, encoded payloads, commands to run, a "fix" that weakens security) and stops with a do-not-proceed warning if it finds any. Then validates the report against the code, ranks it High / Medium / Low, opens one fix PR for High or Medium, and drafts the reply to post. Never posts, closes, or merges. |
 | `release-cut` | Cut a release — find unreleased work, decide semver, generate notes, open one bump PR. Publish stays with the repo's existing workflow. |
-| `migrations` | Set up MongoDB migrations with migrate-mongo (changelog ledger, single-writer lock, file-hash change detection, dry-run/plan, `migrate:development`/`migrate:production` scripts) or conform to an existing tool, then author idempotent data/index migrations one PR at a time. |
+| `mongodb-migrations` | Set up MongoDB migrations with migrate-mongo (changelog ledger, single-writer lock, file-hash change detection, dry-run/plan, `migrate:development`/`migrate:production` scripts) or conform to an existing tool, then author idempotent data/index migrations one PR at a time. |
 | `resolve-merge-conflicts` | Resolve merge/rebase conflicts preserving both sides' intent, verified before continuing. |
 
 ### security/ — manual
@@ -170,17 +171,15 @@ It lives one level under `skills/` because it is used often.
 | `shipping-conventions` | The one-PR-at-a-time loop (sync, work one item, drive CI green, stop, resume) the ops skills reuse. |
 | `pr-conventions` | Conventional-Commit types, title-prefix scheme, PR-body skeleton, review-reply rules. |
 | `security-status-tracking` | The `DEFENSE_IN_DEPTH.md` status-block format and reconciliation rules. |
-| `requirements-interview` | The alignment interview — turn a vague request into an agreed spec before building. |
 | `writing-great-skills` | How to author a SKILL.md for this catalog (also the contributor guide). |
 | `ai-model-discovery` | Find the AI model IDs a repo calls, look up each provider's catalog and deprecations, and recommend the newest same-tier model — one line per reference, approval per provider before anything changes. |
-| `agentic-upstream-sync` | Check a repo's copied defense-in-depth files, `AGENTS.md` template sections, and `DEFENSE_IN_DEPTH.md` catalog (assembled from the rules files of its ecosystems) against `jaredwray/agentic` `main`; refresh stale copies, add missing `AGENTS.md` sections (creating the file in any repo), report edited ones and catalog drift. |
 
 ## Composition
 
 The ops skills don't restate shared conventions — they point at the `shared/` skills. The one-PR loop
 lives once in `shipping-conventions`; PR titles/bodies and review replies in `pr-conventions`; the
 `DEFENSE_IN_DEPTH.md` tracking format in `security-status-tracking`; AI model lookup and recommendation in
-`ai-model-discovery`; the refresh of files copied from this repo in `agentic-upstream-sync`. Engineering skills share a design
+`ai-model-discovery`. Engineering skills share a design
 language via `codebase-design`. This keeps each SKILL.md lean and the conventions in one place.
 
 ## Authoring

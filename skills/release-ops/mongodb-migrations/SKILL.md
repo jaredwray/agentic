@@ -1,12 +1,12 @@
 ---
-name: migrations
+name: mongodb-migrations
 description: Set up and author MongoDB migrations for a Node/TypeScript project using migrate-mongo — versioned, ordered, idempotent migrations with a changelog ledger, a single-writer lock, file-hash change detection, up/down, a dry-run/plan mode, and `pnpm migrate:development` / `migrate:production` scripts that log every step. Detects and conforms to an existing tool (migrate-mongo, mongo-migrate-ts, ts-migrate-mongoose) or scaffolds migrate-mongo when none exists; defaults to TypeScript in TS repos. Covers index and JSON-Schema-validator changes, batched data backfills, and zero-downtime expand/contract for schemaless documents. Use when asked to add MongoDB migrations, set up a migration runner, write a data or index migration, create migrate scripts, run migrations across environments, or safely change a Mongo collection in dev and prod. Manual, resumable, one PR at a time.
 disable-model-invocation: true
 user-invocable: true
 allowed-tools: [Bash, Read, Edit, Write]
 ---
 
-# Migrations (MongoDB)
+# MongoDB migrations
 
 Operation manual for setting up a MongoDB migration system and authoring individual migrations on a Node.js / TypeScript project. The default tool is **migrate-mongo** — it already provides a versioned changelog ledger, a single-writer lock, file-hash change detection, and `up`/`down`/`status`, so this skill configures it (rather than reinventing a runner), wires `pnpm migrate:development` / `migrate:production` around it, and authors migrations that log every step and rehearse safely.
 

@@ -1,12 +1,12 @@
 ---
 name: pr-conventions
-description: Shared pull-request conventions for this plugin's workflows — Conventional-Commit type selection, the mono/package/root title-prefix scheme for chore PRs, the standard short PR-body skeleton, and the rule for responding to non-self review comments without pleasantry loops. Background discipline referenced by submit-pr, the dependency-management, release, defense-in-depth, SEO, and project-templates skills. Use when titling or describing a PR, or deciding how to answer a reviewer comment.
+description: Shared pull-request conventions for this catalog's workflows — Conventional-Commit type selection, the mono/package/root title-prefix scheme for chore PRs, the standard short PR-body skeleton, and the rule for responding to non-self review comments without pleasantry loops. Background discipline referenced by submit-pr, the dependency-management, release, defense-in-depth, SEO, and project-templates skills. Use when titling or describing a PR, or deciding how to answer a reviewer comment.
 user-invocable: true
 ---
 
 # PR conventions
 
-The PR title, body, and review-response conventions shared across this plugin's shipping workflows.
+The PR title, body, and review-response conventions shared across this catalog's shipping workflows.
 The detailed PR-authoring discipline lives in the `submit-pr` skill; this file holds the rules the
 **automated** ops loops (`dependency-management`, `defense-in-depth`, `release-cut`, `seo`,
 `project-templates`) reuse so they don't each restate them.

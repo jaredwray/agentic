@@ -6,7 +6,7 @@ user-invocable: true
 
 # Shipping conventions
 
-The shared loop every iterative, repo-mutating workflow in this plugin follows. Skills that ship
+The shared loop every iterative, repo-mutating workflow in this catalog follows. Skills that ship
 changes one PR at a time (`release-cut`, `dependency-management`,
 `defense-in-depth`, `seo`, `project-templates`) reference this
 instead of restating it. The consumer skill supplies the **item taxonomy** (what counts as one
