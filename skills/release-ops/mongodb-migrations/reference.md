@@ -1,6 +1,6 @@
-# Migrations (MongoDB) — reference
+# MongoDB migrations — reference
 
-Reference material for the `migrations` skill. The workflow points here at the steps that need it. Section numbers below are referenced from the SKILL.md workflow.
+Reference material for the `mongodb-migrations` skill. The workflow points here at the steps that need it. Section numbers below are referenced from the SKILL.md workflow.
 
 The default tool is **migrate-mongo**: it provides the changelog ledger, a single-writer lock, file-hash change detection, ordering, and `up`/`down`/`status`, so this skill *configures* it rather than reinventing a runner. The templates use the native MongoDB driver (`mongodb`); for Mongoose projects see the Mongoose-specific tools in § 1.
 
