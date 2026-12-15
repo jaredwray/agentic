@@ -147,6 +147,41 @@ describe('mcp server', () => {
     });
   });
 
+  it('reads a supporting file by the ./ path the manuals link it with', async () => {
+    const client = await connect();
+    const manual = readFileSync(join(SKILLS_DIR, 'engineering/codebase-audit/SKILL.md'), 'utf8');
+    expect(manual).toContain('](./reference.md');
+
+    const bare = await client.callTool({
+      name: 'read_skill_file',
+      arguments: { name: 'codebase-audit', path: 'reference.md' },
+    });
+    const dotted = await client.callTool({
+      name: 'read_skill_file',
+      arguments: { name: 'codebase-audit', path: './reference.md' },
+    });
+    expect(dotted.isError).toBeFalsy();
+    expect(dotted.structuredContent).toEqual(bare.structuredContent);
+    expect((dotted.structuredContent as { path: string; text: string }).path).toBe('reference.md');
+    expect((dotted.structuredContent as { path: string; text: string }).text).toBe(
+      readFileSync(join(SKILLS_DIR, 'engineering/codebase-audit/reference.md'), 'utf8'),
+    );
+
+    const nested = await client.callTool({
+      name: 'read_skill_file',
+      arguments: { name: 'defense-in-depth', path: './scripts/lockdown-repo.sh' },
+    });
+    expect((nested.structuredContent as { path: string }).path).toBe('scripts/lockdown-repo.sh');
+
+    for (const path of ['./../x', './/reference.md', './', '.', 'scripts/./lockdown-repo.sh']) {
+      const rejected = await client.callTool({
+        name: 'read_skill_file',
+        arguments: { name: 'defense-in-depth', path },
+      });
+      expect(rejected.isError, path).toBe(true);
+    }
+  });
+
   it('serves a landing page, rejects a foreign host, and 404s unknown paths', async () => {
     const home = await worker.fetch(new Request('https://agentic.jaredwray.com/'));
     expect(home.status).toBe(200);
