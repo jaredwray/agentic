@@ -11,8 +11,8 @@
 //  6. Supporting files (`reference.md`, `scripts/*`) are referenced by their SKILL.md, and any
 //     `reference.md`/`scripts/` pointer in a SKILL.md resolves to a real file (no orphans either way).
 //  7. Orchestration skills set `disable-model-invocation: true` so a mutating/expensive loop
-//     never auto-fires. That is every skill under release-ops, security, growth, and
-//     project-setup, plus the skills named in MANUAL_SKILLS.
+//     never auto-fires. That is every skill under release-ops, security, growth, project-setup,
+//     and features, plus the skills named in MANUAL_SKILLS.
 //  8. `pnpm publish` / `pnpm stage publish` (and leftover `npm publish`) tarball args in skills/
 //     are prefixed with `./`. `pnpm stage publish` of a `.tgz` also passes `--no-git-checks`.
 //  9. Skills do not tell agents to `npm stage publish` — pnpm ≥ 11.3 is the staged-publish CLI.
@@ -27,7 +27,7 @@ import { ROOT, SKILLS_DIR, walk, skillMarkdownFiles } from './lib/skill-files.mj
 import { parseFrontmatter } from './lib/frontmatter.mjs';
 
 const DESC_BUDGET = 1024;
-const ORCHESTRATION = new Set(['release-ops', 'security', 'growth', 'project-setup']);
+const ORCHESTRATION = new Set(['release-ops', 'security', 'growth', 'project-setup', 'features']);
 // Orchestration skills that live outside an orchestration category, held to manual-only by name.
 // dependency-management is used often, so it lives at skills/<name>/. issue-review opens pull
 // requests, and lives in engineering/ beside the disciplines it hands off to.

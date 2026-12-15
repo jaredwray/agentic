@@ -60,12 +60,12 @@ The description is the only thing the model sees when deciding whether to reach 
   (review, debug, test, explain, ADRs, design vocabulary). Leave them **model-invoked** so the agent
   reaches for them automatically.
 - **Orchestration skills** mutate the repo, open PRs, or run expensive pipelines (release,
-  dependency, defense-in-depth, SEO, project-templates, viral-launch). Set
+  dependency, defense-in-depth, SEO, project-templates, viral-launch, feature scaffolds). Set
   `disable-model-invocation: true` so they fire **only** when explicitly invoked — a release loop or
   launch pipeline must never auto-start from a vague prompt. CI enforces this for every skill under
-  `release-ops/`, `security/`, `growth/`, and `project-setup/`, and by name for an orchestration
-  skill that lives elsewhere: `dependency-management` at the `skills/` root and `issue-review` in
-  `engineering/`.
+  `release-ops/`, `security/`, `growth/`, `project-setup/`, and `features/`, and by name for an
+  orchestration skill that lives elsewhere: `dependency-management` at the `skills/` root and
+  `issue-review` in `engineering/`.
 
 ## Body structure (lean, with on-demand detail)
 
