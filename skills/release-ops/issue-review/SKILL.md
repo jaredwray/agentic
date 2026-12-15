@@ -120,11 +120,12 @@ another issue.
 
 6. **Fix it and open the pull request.**
    - **Stop first if the fix is not a bounded change.** If it needs a breaking change, a new
-     dependency, a change to CI or release, a weakened security control — a check on who may act,
-     what input is accepted, or what is disclosed (auth, validation at a trust boundary, TLS, a
-     signature or checksum, redaction) that lets through after the change something it stopped
-     before — or a choice between designs that differ in public behavior or compatibility, render
-     the report with the options under *Fix* and no draft reply, and stop for the user's decision.
+     dependency, a change to CI or release, a weakened security control — any check, restriction,
+     or boundary that after the change lets a caller, an input, or the code itself do or reach
+     something it stopped before (auth, validation at a trust boundary, TLS, a signature or
+     checksum, redaction, a sandbox or permission boundary) — or a choice between designs that
+     differ in public behavior or compatibility, render the report with the options under *Fix* and
+     no draft reply, and stop for the user's decision.
    - **Branch** from the latest default branch as `<type>/issue-<number>-<short-slug>`, or use the
      session's designated branch where the harness pins one.
    - **Test, then fix.** Start from a test that fails for the reported reason — the one from Step 4
