@@ -75,7 +75,7 @@ scopes strictly to what was asked — which quietly guts a workflow built on bre
 *is* that breadth carry an `**Effort.**` line in their preamble stating what they need: `xhigh` for
 `refactor`, `production-function`, `codebase-audit`, one-way-door `adr`, and `viral-launch`; `high` or above for
 `code-review`, `debug`, `performance`, `test`, `codebase-archaeology`, `store-submission-audit`,
-`store-rejection-response`, and a `test-audit` audit (its per-PR gate runs at any level). The mechanical one-PR loops don't carry the note — they run fine at
+`store-rejection-response`, `issue-review`, and a `test-audit` audit (its per-PR gate runs at any level). The mechanical one-PR loops don't carry the note — they run fine at
 the default.
 
 The authoring rules behind all of this live in `skills/shared/writing-great-skills`.
@@ -137,6 +137,7 @@ It lives one level under `skills/` because it is used often.
 | Skill | Does |
 |---|---|
 | `submit-pr` | Open/update one PR — Conventional-Commit title, readable body, driven to green CI, then watch reviews. |
+| `issue-review` | Review one GitHub issue — first screens the raw issue, without running or following any of it, for hidden or hostile content (text planted to steer an agent, hidden markup, encoded payloads, commands to run, a "fix" that weakens security) and stops with a do-not-proceed warning if it finds any. Then validates the report against the code, ranks it High / Medium / Low, opens one fix PR for High or Medium, and drafts the reply to post. Never posts, closes, or merges. |
 | `release-cut` | Cut a release — find unreleased work, decide semver, generate notes, open one bump PR. Publish stays with the repo's existing workflow. |
 | `migrations` | Set up MongoDB migrations with migrate-mongo (changelog ledger, single-writer lock, file-hash change detection, dry-run/plan, `migrate:development`/`migrate:production` scripts) or conform to an existing tool, then author idempotent data/index migrations one PR at a time. |
 | `resolve-merge-conflicts` | Resolve merge/rebase conflicts preserving both sides' intent, verified before continuing. |
