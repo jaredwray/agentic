@@ -1,6 +1,6 @@
 ---
 name: setup-repo
-description: Configure a repo's working conventions for these skills — issue tracker (GitHub / Linear / local files), label taxonomy, docs locations (ADR directory, CHANGELOG path), default branch, and PR settings — and record them so the other skills read consistent values. Use when first adopting this plugin in a repo, or when asked to set up labels, choose an issue tracker, or decide where ADRs and changelogs live. Manual; writes a conventions block to the repo.
+description: Configure a repo's working conventions for these skills — issue tracker (GitHub / Linear / local files), label taxonomy, docs locations (ADR directory, CHANGELOG path), default branch, and PR settings — and record them so the other skills read consistent values. Use when first adopting these skills in a repo, or when asked to set up labels, choose an issue tracker, or decide where ADRs and changelogs live. Manual; writes a conventions block to the repo.
 disable-model-invocation: true
 user-invocable: true
 ---
@@ -9,7 +9,7 @@ user-invocable: true
 
 Operation manual for configuring how these skills operate in a given repository, and recording the
 choices so every other skill reads the same values instead of guessing. Run this once when adopting
-the plugin in a repo; re-run to change a setting.
+these skills in a repo; re-run to change a setting.
 
 > **When this document is loaded, begin executing immediately.** Start with Step 1. This skill asks a
 > few setup questions (it is one of the few that legitimately interviews the user), records the

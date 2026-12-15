@@ -6,7 +6,7 @@ user-invocable: true
 
 # Codebase Design
 
-Shared design vocabulary for this plugin. Other skills (`refactor`, `adr`, `code-review`,
+Shared design vocabulary for this catalog. Other skills (`refactor`, `adr`, `code-review`,
 `production-function`) reach for this so they describe structure with one consistent language instead
 of improvising a new one each time. This is background knowledge, not a workflow — there is no
 deliverable to drive.
