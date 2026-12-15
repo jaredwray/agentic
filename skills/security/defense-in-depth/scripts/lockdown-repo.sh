@@ -115,8 +115,14 @@ fi
 
 echo "Repository: $REPO"
 
-gh api "repos/$REPO" --jq .full_name >/dev/null 2>&1 ||
-  { echo "error: cannot read repos/$REPO — check the name and your gh auth"; exit 1; }
+if ! GH_ERR=$(gh api "repos/$REPO" --jq .full_name 2>&1 >/dev/null); then
+  echo "error: cannot read repos/$REPO — check the name and your gh auth"
+  [[ -n "$GH_ERR" ]] && echo "       gh: $GH_ERR"
+  # Under sudo, gh runs as root and cannot see the invoking user's login.
+  [[ -n "${SUDO_USER:-}" ]] &&
+    echo "       this ran under sudo, which hides your gh login — re-run without sudo (no root needed)"
+  exit 1
+fi
 PRIVATE=$(gh api "repos/$REPO" --jq .private)
 DEFAULT_BRANCH=$(gh api "repos/$REPO" --jq .default_branch)
 OWNER_TYPE=$(gh api "repos/$REPO" --jq .owner.type)

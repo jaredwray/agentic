@@ -550,6 +550,27 @@ exit 1
   if (/not the latest from jaredwray\/agentic/.test(offlineOut)) {
     err(`lockdown-repo.sh must not claim it is stale when upstream could not be fetched (got: ${offlineOut})`);
   }
+
+  writeFileSync(fakeGh, '#!/bin/sh\necho "gh: not logged in" >&2\nexit 1\n', { mode: 0o755 });
+  const unreadableEnv = { PATH: `${upstreamDir}:${process.env.PATH}`, LANG: 'C', HOME: upstreamDir };
+  const sudoRun = spawnSync('bash', [lockdownPath, 'owner/test'], {
+    encoding: 'utf8',
+    env: { ...unreadableEnv, SUDO_USER: 'someone' },
+  });
+  const sudoOut = `${sudoRun.stdout}${sudoRun.stderr}`;
+  if (sudoRun.status === 0 || !/cannot read repos\/owner\/test/.test(sudoOut)) {
+    err(`lockdown-repo.sh must fail when the repo cannot be read (got: ${sudoOut})`);
+  }
+  if (!/gh: gh: not logged in/.test(sudoOut)) {
+    err(`lockdown-repo.sh must show gh's own error when the repo cannot be read (got: ${sudoOut})`);
+  }
+  if (!/re-run without sudo/.test(sudoOut)) {
+    err(`lockdown-repo.sh must say to drop sudo when a sudo run cannot read the repo (got: ${sudoOut})`);
+  }
+  const plainRun = spawnSync('bash', [lockdownPath, 'owner/test'], { encoding: 'utf8', env: unreadableEnv });
+  if (/sudo/.test(`${plainRun.stdout}${plainRun.stderr}`)) {
+    err('lockdown-repo.sh must not mention sudo when it was not run under sudo');
+  }
 } finally {
   rmSync(upstreamDir, { recursive: true, force: true });
 }
