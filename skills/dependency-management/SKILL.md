@@ -1,6 +1,6 @@
 ---
 name: dependency-management
-description: Upgrade every dependency in a repository one grouped PR at a time — Node (pnpm or npm), Rust, .NET, Python (uv, Poetry, pip-tools, or requirements files), and Go, alone or mixed in a monorepo. Finds each package root, loads only the rules for the ecosystems present, and runs overrides first, then every dev group (tooling, GitHub Actions, Docker and Dev Container images) before any runtime group, and last the AI model IDs the code calls (recommend the provider's latest, bump on approval). Every version it moves to has been public for 7 days, no upgrade raises a runtime floor (Node major, MSRV, Python, Go, .NET target framework), and every resume syncs defense-in-depth and AGENTS.md updates from jaredwray/agentic. Use when asked to update, upgrade, or bump dependencies or AI models in any repo. Manual and resumable.
+description: Upgrade every dependency in a repository one grouped PR at a time — Node (pnpm or npm), Rust, .NET, Python (uv, Poetry, pip-tools, or requirements files), and Go, alone or mixed in a monorepo. Finds each package root, loads only the rules for the ecosystems present, and runs overrides first, then every dev group (tooling, GitHub Actions, Docker and Dev Container images) before any runtime group, and last the AI model IDs the code calls (recommend the provider's latest, bump on approval). Every version it moves to has been public for 7 days, and no upgrade raises a runtime floor (Node major, MSRV, Python, Go, .NET target framework). Use when asked to update, upgrade, or bump dependencies or AI models in any repo. Manual and resumable.
 disable-model-invocation: true
 user-invocable: true
 ---
@@ -25,10 +25,10 @@ several; the workflow is the same, and each package root follows the rules file 
 ## Scope
 
 In scope: every package root in [Package roots](#package-roots), the
-[repo-wide groups](#repo-wide-groups), the `agentic-upstream-sync` check, and AI model IDs. When the
-user names ecosystems or roots ("only the Python package"), that selection holds for every step of the
+[repo-wide groups](#repo-wide-groups), and AI model IDs. When the user names ecosystems or roots
+("only the Python package"), that selection holds for every step of the
 [Workflow](#workflow): take stock of and ship only the selected roots, scan only their source for AI
-models, and run the agentic sync and the repo-wide groups only if the user asked for them. Out of
+models, and run the repo-wide groups only if the user asked for them. Out of
 scope: an ecosystem with no rules file (report it, never improvise one), moving
 a runtime floor (always the user's call), and dependency bots' config.
 
@@ -163,27 +163,22 @@ Find, target, and apply image groups per [containers.md](./containers.md).
 
 The loop — sync `main`, resolve branch capability, take stock, pick one item, open the PR, drive CI
 green, check for already-merged, stop and wait — is `shipping-conventions`. Step 1 below is its
-*take stock*; steps 2–7 are its *pick one item*.
+*take stock*; steps 2–6 are its *pick one item*.
 
 1. **Take stock — read-only.** Detect package roots (only the selected ones under a scoped request),
    read their rules files, and list each root's remaining groups per phase (each collected Node
-   override counts as a possible item). Run the comparison of `agentic-upstream-sync` without acting
-   on it, and check each repo-wide group, unless a scoped request leaves them out. Render the root
-   table on the first run. The total is the item count for `shipping-conventions`'
+   override counts as a possible item). Check each repo-wide group, unless a scoped request leaves
+   them out. Render the root table on the first run. The total is the item count for
+   `shipping-conventions`'
    single-mandated-branch decision, which completes here, before anything changes. Nothing remaining
    anywhere: render the [Done report](#done-report) and stop.
-2. **Check `jaredwray/agentic` for updates** — skipped under a scoped request that did not ask for it.
-   Run `agentic-upstream-sync`. If it changes any file, that
-   is this iteration's PR — branch `chore/agentic-sync`, title e.g.
-   `mono - chore: sync defense-in-depth files from agentic`. A catalog behind upstream is reported;
-   then continue.
-3. **Overrides.** For each Node root in path order, follow the Overrides section of its rules file.
+2. **Overrides.** For each Node root in path order, follow the Overrides section of its rules file.
    The first pin that removes or updates is this iteration's PR.
-4. **Dev phase.** For each root in path order, its highest-priority remaining dev group; then the
+3. **Dev phase.** For each root in path order, its highest-priority remaining dev group; then the
    repo-wide dev groups in order, unless a scoped request leaves them out. The first group with work is this iteration's PR.
-5. **Runtime phase.** For each root in path order, its highest-priority remaining runtime group; then
+4. **Runtime phase.** For each root in path order, its highest-priority remaining runtime group; then
    the repo-wide runtime groups in order, unless a scoped request leaves them out. The first group with work is this iteration's PR.
-6. **AI models.** Run `ai-model-discovery` once across the roots in scope, scanning the source files and
+5. **AI models.** Run `ai-model-discovery` once across the roots in scope, scanning the source files and
    provider SDKs each present rules file's AI models section names. Ship only the first approved
    provider — branch `chore/ai-models-<provider>`, title e.g. `mono - chore: upgrade Anthropic models`.
    The provider is whoever serves the call (`anthropic`, `openai`, `google`, `bedrock`, `vertex`), so
@@ -193,7 +188,7 @@ green, check for already-merged, stop and wait — is `shipping-conventions`. St
    if the tests call the provider live and no credentials are available, say so in the PR body. The
    PR body lists each `current → target` with the provider's catalog link and any out-of-repo values
    the user must change by hand. A declined bump is a deferral.
-7. **Done.** Nothing shipped in steps 2–6: render the [Done report](#done-report) and stop.
+6. **Done.** Nothing shipped in steps 2–5: render the [Done report](#done-report) and stop.
 
 To ship an item, apply it per its rules file's Apply and verify section (or
 [containers.md](./containers.md) for an image group) and open the PR ready for review. Then hand back to `shipping-conventions`: drive CI green, check for

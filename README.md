@@ -98,7 +98,7 @@ It lives one level under `skills/` because it is used often.
 
 | Skill | Does |
 |---|---|
-| `dependency-management` | Upgrade every dependency in any repo — Node (pnpm or npm), Rust, .NET, Python (uv, Poetry, pip-tools, requirements), and Go, alone or mixed in a monorepo — one grouped PR at a time. It finds each package root and reads only the rules files for the ecosystems present (`ecosystems/<name>.md`). Then it runs overrides, every dev group (tooling, GitHub Actions, digest-pinned Docker and Dev Container images) before any runtime group, and last the AI model IDs the code calls. Every version it moves to has been public for 7 days, no upgrade raises a runtime floor, and each resume syncs defense-in-depth files and `AGENTS.md` sections from `jaredwray/agentic` first. |
+| `dependency-management` | Upgrade every dependency in any repo — Node (pnpm or npm), Rust, .NET, Python (uv, Poetry, pip-tools, requirements), and Go, alone or mixed in a monorepo — one grouped PR at a time. It finds each package root and reads only the rules files for the ecosystems present (`ecosystems/<name>.md`). Then it runs overrides, every dev group (tooling, GitHub Actions, digest-pinned Docker and Dev Container images) before any runtime group, and last the AI model IDs the code calls. Every version it moves to has been public for 7 days, and no upgrade raises a runtime floor. |
 
 ### engineering/ — disciplines (one deliverable, then stop), model-invoked unless marked manual
 
@@ -173,14 +173,13 @@ It lives one level under `skills/` because it is used often.
 | `security-status-tracking` | The `DEFENSE_IN_DEPTH.md` status-block format and reconciliation rules. |
 | `writing-great-skills` | How to author a SKILL.md for this catalog (also the contributor guide). |
 | `ai-model-discovery` | Find the AI model IDs a repo calls, look up each provider's catalog and deprecations, and recommend the newest same-tier model — one line per reference, approval per provider before anything changes. |
-| `agentic-upstream-sync` | Check a repo's copied defense-in-depth files, `AGENTS.md` template sections, and `DEFENSE_IN_DEPTH.md` catalog (assembled from the rules files of its ecosystems) against `jaredwray/agentic` `main`; refresh stale copies, add missing `AGENTS.md` sections (creating the file in any repo), report edited ones and catalog drift. |
 
 ## Composition
 
 The ops skills don't restate shared conventions — they point at the `shared/` skills. The one-PR loop
 lives once in `shipping-conventions`; PR titles/bodies and review replies in `pr-conventions`; the
 `DEFENSE_IN_DEPTH.md` tracking format in `security-status-tracking`; AI model lookup and recommendation in
-`ai-model-discovery`; the refresh of files copied from this repo in `agentic-upstream-sync`. Engineering skills share a design
+`ai-model-discovery`. Engineering skills share a design
 language via `codebase-design`. This keeps each SKILL.md lean and the conventions in one place.
 
 ## Authoring
