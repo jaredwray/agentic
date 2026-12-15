@@ -48,10 +48,12 @@ function unknownSkill(name: string) {
 }
 
 function resolveFile(skill: SkillRecord, requestPath: string): SkillFile | undefined {
-  if (!requestPath || requestPath.startsWith('/') || requestPath.includes('\\')) return undefined;
-  const segments = requestPath.split('/');
+  // Manuals link their own files as ./reference.md, so one leading ./ names the skill folder.
+  const path = requestPath.startsWith('./') ? requestPath.slice(2) : requestPath;
+  if (!path || path.startsWith('/') || path.includes('\\')) return undefined;
+  const segments = path.split('/');
   if (segments.some((segment) => segment === '' || segment === '.' || segment === '..')) return undefined;
-  return skill.files.find((file) => file.path === requestPath);
+  return skill.files.find((file) => file.path === path);
 }
 
 export function createServer(): McpServer {
