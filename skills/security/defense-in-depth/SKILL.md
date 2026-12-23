@@ -111,6 +111,11 @@ applicable item including every `(manual)` task. `--check` during audit does not
    A repo admin runs it last, after every earlier item including all `(manual)` tasks.
    Account/UI leftovers are `(manual)` and are last-phase admin work with the script.
 
+**Owner-wide helper, not a catalog item:** [`./scripts/pr-access.sh`](./scripts/pr-access.sh) lists
+which public repos of a user or org let outsiders open pull requests, and restricts one repo to
+collaborators only ([reference.md § 7](./reference.md#who-can-open-pull-requests)). Run `list`
+freely; run `restrict` only when the user asks for that repo. Never copy it into the target repo.
+
 ## Workflow
 
 Run on the first invocation and on every resume (`continue`, `next`, `next defense PR`):

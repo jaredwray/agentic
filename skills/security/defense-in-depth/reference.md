@@ -751,6 +751,28 @@ Notes:
   PR whose file change is checking off the lockdown item in `DEFENSE_IN_DEPTH.md` and adding the
   matching bullets to the `SECURITY.md` summary.
 
+### Who can open pull requests
+
+[`./scripts/pr-access.sh`](./scripts/pr-access.sh) works across all public repos of a user or org.
+It is separate from the lockdown script and the catalog, because whether a project takes outside
+pull requests is the owner's choice per repo. Never copy it into the target repo.
+
+```bash
+# every public repo, and whether outsiders can open pull requests — changes nothing
+pr-access.sh list jaredwray
+
+# only collaborators can open pull requests on this repo — repo admin only
+pr-access.sh restrict jaredwray/keyv
+```
+
+- `restrict` sets `pull_request_creation_policy` to `collaborators_only`, the same as Settings →
+  General → Features → Pull requests → **Collaborators only**. On a user-owned repo a collaborator is
+  anyone invited to it; on an org-owned repo it is anyone with the write, maintain, or admin role.
+- The setting is permanent until changed. It does not cover issues; GitHub only limits those with
+  temporary interaction limits.
+- `list` reports archived repos and repos with pull requests turned off as not allowing outside pull
+  requests.
+
 ## References
 
 Registry and package-manager links are in each rules file under [ecosystems/](./ecosystems/).
