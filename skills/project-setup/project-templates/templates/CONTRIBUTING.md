@@ -1,26 +1,28 @@
-# Contributing
-When contributing to this repository, please first discuss the change you wish to make via issue, email, or any other method with the owners of this repository before making a change.
+# Contributing to {{PROJECT_NAME}}
 
-Please note we have a [Code of Conduct](CODE_OF_CONDUCT.md), please follow it in all your interactions with the project.
+Thank you for helping improve {{PROJECT_NAME}}. A small example that shows a problem is one of the most useful contributions you can make.
 
-We release new versions of this project (maintenance/features) on a monthly cadence so please be aware that some items will not get released right away.
+Anyone can open an issue. Only maintainers and trusted collaborators can open pull requests. Jared explains why in [An Update to How I Accept Contributions to My Open Source Projects](https://jaredwray.com/blog/open-source-contributions).
 
-# Pull Request Process
-You can contribute changes to this repo by opening a pull request:
+## How to Contribute
 
-1) After forking this repository to your Git account, make the proposed changes on your forked branch.
-2) Run tests and linting locally.
-	- Run `pnpm install`.
-	- Run `pnpm test`.
-3) Commit your changes and push them to your forked repository.
-4) Navigate to the main `{{PROJECT_NAME}}` repository and select the *Pull Requests* tab.
-5) Click the *New pull request* button, then select the option "Compare across forks"
-6) Leave the base branch set to main. Set the compare branch to your forked branch, and open the pull request.
-7) Once your pull request is created, ensure that all checks have passed and that your branch has no conflicts with the base branch. If there are any issues, resolve these changes in your local repository, and then commit and push them to git.
-8) Similarly, respond to any reviewer comments or requests for changes by making edits to your local repository and pushing them to Git.
-9) Once the pull request has been reviewed, those with write access to the branch will be able to merge your changes into the `{{PROJECT_NAME}}` repository.
+For a suspected vulnerability, follow the [security policy](SECURITY.md) before you share any details.
 
-If you need more information on the steps to create a pull request, you can find a detailed walkthrough in the [Github documentation](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/proposing-changes-to-your-work-with-pull-requests/creating-a-pull-request-from-a-fork)
+For everything else, search the **Issues** tab first. If someone already reported the problem, add your findings to that issue. Otherwise, open a new issue and include the details below that apply.
 
-# Code of Conduct
-Please refer to our [Code of Conduct](CODE_OF_CONDUCT.md) readme for how to contribute to this open source project and work within the community.
+- **Report a bug.** Include the package and runtime versions, the smallest example or steps that reproduce the problem, and the expected and actual results. Remove credentials and private data.
+- **Request a feature.** Describe what you need to do, what you tried, and where the current behavior falls short. Give an example of the result you want.
+- **Improve the documentation.** Link to the page or section and suggest a correction.
+- **Share a diagnosis.** If you know the cause or have a test that fails, add it to the issue. You do not need to prepare a patch.
+- **Verify a fix.** Run the example again and tell us which version you tested and what happened.
+
+We credit contributors in issues, pull requests, and release notes. Please follow our [Code of Conduct](CODE_OF_CONDUCT.md).
+
+## Pull Requests for Collaborators
+
+1. Create a branch for the change.
+2. Run `pnpm install` and `pnpm test`. For a bug fix, verify that the test fails before the fix and passes afterward.
+3. Open a pull request. Link the relevant issue, explain the change, and describe how you verified it.
+4. Address review feedback and make sure all required checks pass before merge.
+
+We usually release fixes and features once a month.
