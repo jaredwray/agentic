@@ -1938,6 +1938,105 @@ try {
   rmSync(npmjsDir, { recursive: true, force: true });
 }
 
+// pr-access.sh against a gh stub that serves JSON fixtures and applies --jq with the real jq.
+const prAccessPath = join(SKILL, 'scripts/pr-access.sh');
+const prAccessDir = mkdtempSync(join(tmpdir(), 'pr-access-'));
+try {
+  const callLog = join(prAccessDir, 'calls.log');
+  writeFileSync(
+    join(prAccessDir, 'gh'),
+    `#!/usr/bin/env bash
+printf '%s\\n' "$*" >> '${callLog}'
+jq=""; path=""; prev=""; file=get
+for a in "$@"; do
+  [[ "$prev" == "--jq" ]] && jq=$a
+  case "$a" in
+    PATCH) file=patch ;;
+    users/*|repos/*) path=\${a%%[?]*} ;;
+  esac
+  prev=$a
+done
+fixture="${prAccessDir}/$file-$(tr / - <<<"$path").json"
+[[ -f "$fixture" ]] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+jq -r "$jq" "$fixture"
+`,
+    { mode: 0o755 },
+  );
+  const fixture = (name, value) => writeFileSync(join(prAccessDir, `${name}.json`), JSON.stringify(value));
+  const repo = (name, extra = {}) => ({
+    full_name: `acme/${name}`,
+    private: false,
+    archived: false,
+    has_pull_requests: true,
+    pull_request_creation_policy: 'all',
+    permissions: { admin: true },
+    ...extra,
+  });
+  const restricted = { pull_request_creation_policy: 'collaborators_only' };
+  const run = (...args) => {
+    writeFileSync(callLog, '');
+    const r = spawnSync('bash', [prAccessPath, ...args], {
+      encoding: 'utf8',
+      env: { PATH: `${prAccessDir}:${process.env.PATH}`, LANG: 'C', HOME: prAccessDir },
+    });
+    return { status: r.status, out: `${r.stdout}${r.stderr}`, calls: readFileSync(callLog, 'utf8') };
+  };
+  const expect = (label, r, status, pattern, patched) => {
+    if (r.status !== status || !pattern.test(r.out) || r.calls.includes('PATCH') !== patched) {
+      err(`pr-access.sh ${label} (got ${r.status}: ${r.out}; calls: ${r.calls})`);
+    }
+  };
+
+  fixture('get-users-acme-repos', [
+    repo('open'),
+    repo('closed', restricted),
+    repo('old', { archived: true }),
+    repo('no-prs', { has_pull_requests: false }),
+    repo('odd', { pull_request_creation_policy: undefined }),
+  ]);
+  fixture('get-users-empty-repos', []);
+  const list = run('list', 'acme');
+  for (const row of [
+    /^YES +anyone +acme\/open$/m,
+    /^no +collaborators only +acme\/closed$/m,
+    /^no +archived +acme\/old$/m,
+    /^no +pull requests off +acme\/no-prs$/m,
+    /^unknown +policy not returned +acme\/odd$/m,
+    /^5 public repos: 1 allow outside pull requests, 3 do not, 1 unknown$/m,
+  ]) {
+    expect(`list must print ${row}`, list, 0, row, false);
+  }
+  if (!list.calls.includes('--paginate')) err('pr-access.sh list must read every page');
+  expect('list must handle an owner with no public repos', run('list', 'empty'), 0, /No public repositories/, false);
+  expect('list must fail on an unknown owner', run('list', 'nobody'), 1, /cannot list/, false);
+
+  fixture('get-repos-acme-open', repo('open'));
+  fixture('patch-repos-acme-open', repo('open', restricted));
+  const applied = run('restrict', 'acme/open');
+  expect('restrict must apply the policy', applied, 0, /now collaborators only/, true);
+  if (!applied.calls.includes('-f pull_request_creation_policy=collaborators_only')) {
+    err(`pr-access.sh restrict must send collaborators_only (got: ${applied.calls})`);
+  }
+  fixture('patch-repos-acme-open', repo('open'));
+  expect('restrict must fail when GitHub ignores the policy', run('restrict', 'acme/open'), 1, /did not apply/, true);
+
+  fixture('get-repos-acme-closed', repo('closed', restricted));
+  expect('restrict must be a no-op when already set', run('restrict', 'acme/closed'), 0, /already/, false);
+  fixture('get-repos-acme-secret', repo('secret', { private: true }));
+  expect('restrict must refuse a private repo', run('restrict', 'acme/secret'), 1, /not public/, false);
+  fixture('get-repos-acme-old', repo('old', { archived: true }));
+  expect('restrict must refuse an archived repo', run('restrict', 'acme/old'), 1, /archived/, false);
+  fixture('get-repos-acme-theirs', repo('theirs', { permissions: { admin: false } }));
+  expect('restrict must require admin', run('restrict', 'acme/theirs'), 1, /not an admin/, false);
+
+  expect('restrict must reject an owner', run('restrict', 'acme'), 1, /takes owner\/repo/, false);
+  expect('list must reject owner/repo', run('list', 'acme/open'), 1, /takes a user or org/, false);
+  expect('must print usage without arguments', run(), 1, /^Usage:/, false);
+  expect('--help must print usage', run('--help'), 0, /^Usage:/, false);
+} finally {
+  rmSync(prAccessDir, { recursive: true, force: true });
+}
+
 if (errors.length) {
   console.error(`\n❌ ${errors.length} error(s):`);
   for (const e of errors) console.error(`   - ${e}`);
