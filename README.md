@@ -182,6 +182,15 @@ lives once in `shipping-conventions`; PR titles/bodies and review replies in `pr
 `ai-model-discovery`. Engineering skills share a design
 language via `codebase-design`. This keeps each SKILL.md lean and the conventions in one place.
 
+## How to Contribute
+
+[Open an issue](https://github.com/jaredwray/agentic/issues) to report a bug, propose a skill, or suggest a correction.
+For a skill that gave you the wrong result, include its name, a short example with private data removed,
+what you expected, and what happened. For a new skill, describe the task and the result you need.
+
+Only maintainers and trusted collaborators can open pull requests.
+[Read why Jared changed how he accepts open source contributions](https://jaredwray.com/blog/open-source-contributions).
+
 ## Authoring
 
 See `skills/shared/writing-great-skills`. Descriptions must be 1024 characters or fewer. `pnpm test`

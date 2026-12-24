@@ -187,9 +187,10 @@ Each template was sourced from a working project and may need light edits for th
 ### `CONTRIBUTING.md`
 
 - Replace every `{{PROJECT_NAME}}` with the target repo name (case-sensitive — match the repo's casing in its README).
-- The template assumes `pnpm install` and `pnpm test`. If the repo uses a different package manager or test command, update both occurrences.
-- The template advertises a **monthly** release cadence. Adjust the sentence ("We release new versions of this project (maintenance/features) on a monthly cadence…") if the project ships weekly, on-demand, on a SemVer train, or otherwise. If you remove it entirely, leave a one-line note about the project's actual release cadence so contributors know what to expect.
-- If the project ships multiple module formats (ESM/CJS/browser) and benefits from an export-verification section like Hookified's, add it after the Pull Request Process section. Keep it out of the base template — it is project-specific.
+- Keep **How to Contribute** focused on issues and **Pull Requests for Collaborators** for maintainers and trusted collaborators. The guide links to Jared's post about this policy. If the target repository follows a different policy, adapt the text and link to match it. The guide does not change GitHub permissions.
+- The collaborator instructions assume `pnpm install` and `pnpm test`. If the repo uses a different package manager or test command, update the commands.
+- The template advertises a **monthly** release cadence. Adjust the sentence ("We usually release fixes and features once a month.") if the project ships weekly, on-demand, on a SemVer train, or otherwise. If you remove it entirely, leave a one-line note about the project's actual release cadence so contributors know what to expect.
+- If the project ships multiple module formats (ESM/CJS/browser) and benefits from an export-verification section like Hookified's, add it after the **Pull Requests for Collaborators** section. Keep it out of the base template — it is project-specific.
 - If the project has a documented release process the contributor should know about, add a brief `Releasing` section.
 
 ### `.github/PULL_REQUEST_TEMPLATE.md`
