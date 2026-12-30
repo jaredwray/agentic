@@ -567,82 +567,40 @@ git -C "$nested" add -A
 
 # --- Safe Chain shims -------------------------------------------------------
 
-# A first run fails after Safe Chain is installed. The installer then sees this version and exits
-# without setup-ci, so the retry itself must replace the blocking stubs.
+# Without safe-chain-shim.sh beside it, the bootstrap must stop while the blocking stubs are still
+# in place. The shims that setup-ci generates let a nested install through.
 box="$tmp/box"
 box_shims="$box/home/.safe-chain/shims"
-mkdir -p "$box/repo" "$box/scripts" "$box/tools"
+mkdir -p "$box/repo" "$box/scripts"
 : > "$box/repo/pnpm-lock.yaml"
-ln -s "$(command -v node)" "$box/tools/node"
 cp "$root/skills/security/defense-in-depth/scripts/setup-cloud-environment.sh" "$box/scripts/"
-write_exec "$box/real/pnpm" '#!/bin/sh
-echo "unprotected pnpm $*" >> "$LOG"'
-write_exec "$box/tools/curl" '#!/bin/sh
+write_exec "$box/bin/pnpm" '#!/bin/sh
+echo "real pnpm $*" >> "$LOG"'
+write_exec "$box/bin/curl" '#!/bin/sh
 echo curl >> "$LOG"
 exit 22'
-write_exec "$box/tools/sha256sum" '#!/bin/sh
-exit 0'
-# setup-ci writes shims that take their directory off PATH, as Safe Chain does.
-write_exec "$box/home/.safe-chain/bin/safe-chain" '#!/bin/sh
-if [ "$1" = setup-ci ]; then
-  for name in pnpm python3; do
-    printf "%s\n" "#!/bin/sh" "# generated" "PATH=/usr/bin:/bin exec \"$0\" $name \"\$@\"" \
-      > "$HOME/.safe-chain/shims/$name"
-  done
-  exit 0
-fi
-echo "safe-chain $* nested=$(command -v pnpm || true)" >> "$LOG"'
-
-run_box() {
-  : > "$box/log"
-  (
-    cd "$box/repo"
-    env -i HOME="$box/home" LOG="$box/log" CLAUDE_ENV_FILE="$box/env" \
-      PATH="$box/tools:$box/real:/usr/bin:/bin" bash "$box/scripts/setup-cloud-environment.sh"
-  ) > "$box/out" 2>&1
-}
-
-if run_box; then
+: > "$box/log"
+if (
+  cd "$box/repo"
+  env -i HOME="$box/home" LOG="$box/log" CLAUDE_ENV_FILE="$box/env" PATH="$box/bin:/usr/bin:/bin" \
+    bash "$box/scripts/setup-cloud-environment.sh"
+) > "$box/out" 2>&1; then
   fail "the bootstrap ran without safe-chain-shim.sh beside it"
 fi
 grep -q 'safe-chain-shim.sh is missing' "$box/out" || fail "missing shim: $(cat "$box/out")"
 [[ ! -s "$box/log" ]] || fail "a missing shim did not stop the bootstrap before the download"
-
-cp "$root/skills/security/defense-in-depth/scripts/safe-chain-shim.sh" "$box/scripts/"
-if run_box; then
-  fail "the bootstrap passed after a failed download"
-fi
-grep -q 'Safe Chain is not set up' "$box_shims/pnpm" || fail "a failed download left no blocking stub"
-
-write_exec "$box/tools/curl" '#!/bin/sh
-while [ "$1" != "-o" ]; do shift; done
-echo "exit 0" > "$2"'
-run_box || fail "the retry failed: $(cat "$box/out")"
-grep -qx "safe-chain pnpm install --frozen-lockfile nested=$box_shims/pnpm" "$box/log" \
-  || fail "a pnpm started by the install does not reach Safe Chain: $(cat "$box/log")"
-if grep -q unprotected "$box/log"; then
-  fail "the retry ran pnpm without Safe Chain"
-fi
-grep -q '^# generated' "$box_shims/python3" || fail "the generated python3 shim was replaced"
+grep -q 'Safe Chain is not set up' "$box_shims/pnpm" || fail "a missing shim left no blocking stub"
 
 # Safe Chain finds the real command through the same PATH, so the shim must not send it back.
 # A copy of bash with that name is the parent process here. The CPU limit stops an endless loop.
+cp "$root/skills/security/defense-in-depth/scripts/safe-chain-shim.sh" "$box_shims/pnpm"
 mkdir -p "$box/parent"
 cp "$(command -v bash)" "$box/parent/safe-chain"
-: > "$box/log"
 (
   ulimit -t 5
-  LOG="$box/log" PATH="$box_shims:$box/parent:$box/real:/usr/bin:/bin" \
+  LOG="$box/log" PATH="$box_shims:$box/parent:$box/bin:/usr/bin:/bin" \
     safe-chain -c 'pnpm add x; exit $?'
 ) || fail "the shim did not run the real pnpm for Safe Chain"
-grep -qx 'unprotected pnpm add x' "$box/log" || fail "wrong command for Safe Chain: $(cat "$box/log")"
-
-# Without safe-chain on PATH, the shim must not run the real command.
-: > "$box/log"
-if LOG="$box/log" PATH="$box_shims:$box/real:/usr/bin:/bin" pnpm add x 2> "$box/out"; then
-  fail "the shim passed without safe-chain on PATH"
-fi
-grep -q 'safe-chain is not on PATH, so pnpm is blocked' "$box/out" || fail "no block message: $(cat "$box/out")"
-[[ ! -s "$box/log" ]] || fail "the shim ran the real pnpm without safe-chain"
+grep -qx 'real pnpm add x' "$box/log" || fail "wrong command for Safe Chain: $(cat "$box/log")"
 
 printf 'ok: setup-cloud-environment helpers\n'

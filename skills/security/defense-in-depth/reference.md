@@ -154,10 +154,8 @@ never writes that file.
 
 File PR (`chore/defense-safe-chain-cloud`). Applies when the repo has a Node (pnpm) or Python root —
 the ecosystems Safe Chain shims. Skip it otherwise; each rules file's **Install protection** section
-says whether the bootstrap covers it. Copy the bundled [`./scripts/setup-cloud-environment.sh`](./scripts/setup-cloud-environment.sh) to the
-target's `scripts/setup-cloud-environment.sh` and
-[`./scripts/safe-chain-shim.sh`](./scripts/safe-chain-shim.sh) beside it, and copy from this skill's
-`templates/`:
+says whether the bootstrap covers it. Copy the bundled [`./scripts/setup-cloud-environment.sh`](./scripts/setup-cloud-environment.sh) and
+[`./scripts/safe-chain-shim.sh`](./scripts/safe-chain-shim.sh) to the target's `scripts/`, and copy from this skill's `templates/`:
 
 | Source | Target path |
 | --- | --- |
@@ -177,14 +175,14 @@ runs the frozen install of every tracked lockfile, in that lockfile's directory:
 `pnpm install --frozen-lockfile` for `pnpm-lock.yaml`, `uv sync --locked` for `uv.lock`, and
 `poetry sync` for `poetry.lock`. A root with only requirements files gets the shims and no install.
 It fails closed — no lockfile or requirements file, no run; no unprotected install; no `latest`
-installer. The script calls `safe-chain setup-ci` on every run, because the installer skips it when
-that version is already installed. It then replaces each generated shim except `python` and `python3`
-with `safe-chain-shim.sh`. The generated shims take their own directory off `PATH`, so a package
-manager that an install script or a `package.json` script starts would run without Safe Chain; the
-replacement keeps that directory on `PATH`, and it blocks the command when `safe-chain` is not on
-`PATH`, where a generated shim warns and runs it unprotected. The script fails closed when `safe-chain-shim.sh` is not
-beside it. Bump the version and digest in the bundled script the same way Socket Firewall's
+installer. Bump the version and digest in the bundled script the same way Socket Firewall's
 `firewall-version` is bumped; do not fetch "latest" when applying.
+
+Safe Chain's generated shims take their own directory off `PATH` before they run the command, so a
+package script that starts another install would skip Safe Chain. After `setup-ci`, the bootstrap
+replaces each package-manager shim with `scripts/safe-chain-shim.sh`, and fails if that file is
+missing. It leaves `PATH` alone, and it refuses to run the command when `safe-chain` is not on
+`PATH`, where a generated shim warns and runs it unprotected. `python` and `python3` keep the generated wrapper.
 
 Greenfield templates: Codespaces uses a **digest-pinned**
 `mcr.microsoft.com/devcontainers/javascript-node:<version>-<variant>@sha256:<digest>` image (no
@@ -279,12 +277,11 @@ Stop and report if `devcontainer.json`, `environment.json`, or `.claude/settings
 JSON. A leftover catalog line about PMG / VM-egress filtering is dropped in this PR (list it in the
 body).
 
-Reconcile Safe Chain as done when `scripts/setup-cloud-environment.sh` and
-`scripts/safe-chain-shim.sh` match the skill's copies, the Dev Container and Cursor
-configs invoke it, `.claude/hooks/session-start.sh` matches the template, `.claude/settings.json`
+Reconcile Safe Chain as done when the bootstrap script and `scripts/safe-chain-shim.sh` match the
+skill's copies, the Dev Container and Cursor configs invoke it, `.claude/hooks/session-start.sh` matches the template, `.claude/settings.json`
 runs that hook with timeout 600, `.gitignore` does not ignore `.claude/settings.json` or
 `.claude/hooks/`, `CLAUDE.md` imports `@AGENTS.md`, and every template section in `AGENTS.md` is
-current or locally edited — a repo hardened before the shim, the hook script, the timeout, the stderr
+current or locally edited — a repo hardened before the nested-install shim, the hook script, the timeout, the stderr
 redirect, the gitignore exceptions, or a template section existed is not done until they are added,
 and a stale section is not done until it is replaced. Image digest pinning is the next item — a
 greenfield copy of the template already satisfies it.

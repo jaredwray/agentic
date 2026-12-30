@@ -301,9 +301,6 @@ if (!/Never copy or commit/.test(reference) || !/admin runs it last/.test(refere
 if (!reference.includes(BOOTSTRAP)) {
   err(`reference.md must invoke the bootstrap with ${BOOTSTRAP}`);
 }
-if (!reference.includes('| `scripts/safe-chain-shim.sh` | `scripts/safe-chain-shim.sh` |')) {
-  err('reference.md must copy safe-chain-shim.sh with the bootstrap, which stops without it');
-}
 if (!reference.includes('CLAUDE_CODE_REMOTE') || !reference.includes('CLAUDE_ENV_FILE')) {
   err('reference.md must gate the Claude Code hook on CLAUDE_CODE_REMOTE and persist shims via CLAUDE_ENV_FILE');
 }
@@ -411,6 +408,9 @@ if (scriptSyntax.status !== 0) {
 const shimSyntax = spawnSync('sh', ['-n', SHIM], { encoding: 'utf8' });
 if (shimSyntax.status !== 0) {
   err(`safe-chain-shim.sh failed sh -n: ${shimSyntax.stderr || shimSyntax.stdout}`);
+}
+if (!/^\| `scripts\/safe-chain-shim\.sh` \| `scripts\/safe-chain-shim\.sh` \|$/m.test(reference)) {
+  err('reference.md must copy scripts/safe-chain-shim.sh beside the bootstrap, which fails without it');
 }
 
 const lockdown = readFileSync(join(SKILL, 'scripts/lockdown-repo.sh'), 'utf8');
@@ -722,6 +722,28 @@ function writeExec(dir, name, body) {
   writeFileSync(join(dir, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
 }
 
+// Shell for a fake installer. Like the real one, it can leave the shims to `safe-chain setup-ci`,
+// whose generated shims drop their directory from PATH. The fake Safe Chain runs the real command
+// with the PATH it was given, as Safe Chain does. No single quotes: callers quote it with them.
+const FAKE_SAFE_CHAIN = `mkdir -p "$HOME/.safe-chain/shims" "$HOME/.safe-chain/bin"
+cat > "$HOME/.safe-chain/bin/safe-chain" <<"SAFE_CHAIN"
+#!/bin/sh
+without_shims=\${PATH#"$HOME/.safe-chain/shims:"}
+if [ "$1" = setup-ci ]; then
+  for name in npm npx pnpm pnpx pip pip3 pipx uv uvx poetry pdm python python3; do
+    printf "%s\\n" "#!/bin/sh" \
+      "PATH=\\\${PATH#\\"\\$HOME/.safe-chain/shims:\\"} exec safe-chain $name \\"\\$@\\"" \
+      > "$HOME/.safe-chain/shims/$name"
+    chmod +x "$HOME/.safe-chain/shims/$name"
+  done
+  exit 0
+fi
+real=$(PATH=$without_shims command -v "$1") || exit 127
+shift
+exec "$real" "$@"
+SAFE_CHAIN
+chmod +x "$HOME/.safe-chain/bin/safe-chain"`;
+
 function runBootstrap({ home, cwd, pathDir, systemPath = '/usr/bin:/bin', extraEnv = {} }) {
   // The bootstrap reads package.json with node. Test PATHs hide the host node, so expose it
   // without exposing host pnpm, uv, or pipx that sit beside it.
@@ -750,7 +772,24 @@ try {
   const bin = join(nvmDir, 'bin');
   mkdirSync(bin);
   writeExec(bin, 'pnpm', 'exit 0');
-  writeFakeInstaller(bin, 'if [ -f .nvmrc ]; then echo "installer ran in repo" >&2; exit 3; fi');
+  writeExec(
+    bin,
+    'curl',
+    `out=""
+prev=""
+for a in "$@"; do
+  if [ "$prev" = "-o" ]; then out=$a; fi
+  prev=$a
+done
+printf '%s\\n' '#!/bin/sh
+if [ -f .nvmrc ]; then
+  echo "installer ran in repo" >&2
+  exit 3
+fi
+${FAKE_SAFE_CHAIN}
+exit 0' > "$out"`,
+  );
+  writeExec(bin, 'sha256sum', 'exit 0');
   const result = runBootstrap({
     home,
     cwd: nvmDir,
@@ -828,7 +867,20 @@ try {
   writeFileSync(log, '');
   writeExec(bin, 'pnpm', 'exit 0');
   writeExec(bin, 'corepack', `printf '%s\\n' "$*" >> '${log.replace(/'/g, `'\\''`)}'; exit 1`);
-  writeFakeInstaller(bin);
+  writeExec(
+    bin,
+    'curl',
+    `out=""
+prev=""
+for a in "$@"; do
+  if [ "$prev" = "-o" ]; then out=$a; fi
+  prev=$a
+done
+printf '%s\\n' '#!/bin/sh
+${FAKE_SAFE_CHAIN}
+exit 0' > "$out"`,
+  );
+  writeExec(bin, 'sha256sum', 'exit 0');
   const result = runBootstrap({ home, cwd: skipCorepackDir, pathDir: bin });
   const out = `${result.stderr}${result.stdout}`;
   if (result.status !== 0) {
@@ -847,7 +899,6 @@ try {
   mkdirSync(join(project, 'scripts'), { recursive: true });
   mkdirSync(join(project, '.claude/hooks'), { recursive: true });
   writeFileSync(join(project, 'scripts/setup-cloud-environment.sh'), readFileSync(SCRIPT));
-  writeFileSync(join(project, 'scripts/safe-chain-shim.sh'), readFileSync(SHIM));
   writeFileSync(join(project, '.claude/hooks/session-start.sh'), readFileSync(CLAUDE_HOOK_SCRIPT));
   const envFile = join(claudeHookDir, 'claude-env.sh');
   const runHook = (extraEnv) =>
@@ -900,14 +951,44 @@ try {
   writeFileSync(envFile, '# ~/.safe-chain/shims\nexport PATH="$HOME/.safe-chain/shims:$PATH"\n');
   const bin = join(claudeEnvDir, 'bin');
   mkdirSync(bin);
-  // A failed install must still leave Claude's later Bash commands shimmed.
-  writeExec(bin, 'pnpm', `if [ "$1" = install ]; then grep -Fqx '${want}' "$CLAUDE_ENV_FILE" || exit 3; fi\nexit 0`);
-  writeFakeInstaller(bin);
+  // A failed install must still leave Claude's later Bash commands shimmed, and a package manager
+  // that a package script starts must find the shim again.
+  writeExec(
+    bin,
+    'pnpm',
+    `if [ "$1" = install ]; then
+  grep -Fqx '${want}' "$CLAUDE_ENV_FILE" || exit 3
+  [ "$(command -v pnpm)" = "$HOME/.safe-chain/shims/pnpm" ] || { echo "a nested pnpm skips Safe Chain" >&2; exit 4; }
+fi
+exit 0`,
+  );
+  writeExec(
+    bin,
+    'curl',
+    `out=""
+prev=""
+for a in "$@"; do
+  if [ "$prev" = "-o" ]; then out=$a; fi
+  prev=$a
+done
+printf '%s\\n' '#!/bin/sh
+${FAKE_SAFE_CHAIN}
+exit 0' > "$out"`,
+  );
+  writeExec(bin, 'sha256sum', 'exit 0');
   for (const attempt of ['first', 'repeat']) {
     const result = runBootstrap({ home, cwd: claudeEnvDir, pathDir: bin, extraEnv: { CLAUDE_ENV_FILE: envFile } });
     if (result.status !== 0) {
       err(`setup-cloud-environment.sh must write CLAUDE_ENV_FILE before pnpm install (${attempt} run got ${result.status}: ${result.stderr || result.stdout})`);
     }
+  }
+  // Without ~/.safe-chain/bin on PATH the shim cannot reach Safe Chain. It must not run the real pnpm.
+  const unprotected = spawnSync('sh', ['-c', 'pnpm --version'], {
+    encoding: 'utf8',
+    env: { PATH: `${home}/.safe-chain/shims:${bin}:/usr/bin:/bin`, HOME: home, LANG: 'C' },
+  });
+  if (unprotected.status === 0 || !/safe-chain is not on PATH/.test(unprotected.stderr)) {
+    err(`safe-chain-shim.sh must refuse to run without Safe Chain (got ${unprotected.status}: ${unprotected.stdout}${unprotected.stderr})`);
   }
   const written = existsSync(envFile) ? readFileSync(envFile, 'utf8') : '';
   if (written.split(want).length - 1 !== 1) {
@@ -1022,29 +1103,21 @@ try {
   rmSync(claudeFailDir, { recursive: true, force: true });
 }
 
-// Fakes for the download. The "installer" puts a safe-chain on PATH whose setup-ci creates shims and
-// which runs any other command from outside the shim directory, as the real one does.
-function writeFakeInstaller(bin, before = ':') {
+// A curl stub whose "installer" installs only the fake Safe Chain.
+function writeFakeInstaller(bin) {
   writeExec(
     bin,
-    'fake-safe-chain',
-    `shims="$HOME/.safe-chain/shims"
-if [ "$1" = setup-ci ]; then
-  for name in npm npx pnpm pnpx pip uv poetry; do : > "$shims/$name"; done
-  exit 0
-fi
-PATH=\${PATH#"$shims:"}
-export PATH
-exec "$@"`,
+    'curl',
+    `out=""
+prev=""
+for a in "$@"; do
+  if [ "$prev" = "-o" ]; then out=$a; fi
+  prev=$a
+done
+printf '%s\\n' '#!/bin/sh
+${FAKE_SAFE_CHAIN}
+exit 0' > "$out"`,
   );
-  writeExec(
-    bin,
-    'fake-installer',
-    `${before}
-mkdir -p "$HOME/.safe-chain/shims" "$HOME/.safe-chain/bin"
-cp '${bin}/fake-safe-chain' "$HOME/.safe-chain/bin/safe-chain"`,
-  );
-  writeExec(bin, 'curl', `while [ "$1" != "-o" ]; do shift; done\ncp '${bin}/fake-installer' "$2"`);
   writeExec(bin, 'sha256sum', 'exit 0');
 }
 
@@ -1123,7 +1196,7 @@ for a in "$@"; do
   prev=$a
 done
 printf '%s\\n' '#!/bin/sh
-mkdir -p "$HOME/.safe-chain/shims" "$HOME/.safe-chain/bin"
+${FAKE_SAFE_CHAIN}
 exit 0' > "$out"`,
     );
     writeExec(bin, 'sha256sum', 'exit 0');

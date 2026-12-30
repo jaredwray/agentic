@@ -1,9 +1,10 @@
 #!/bin/sh
-# Safe Chain shim for one package manager.
-# The shim directory stays on PATH.
-# A nested install then reaches Safe Chain.
-# Safe Chain starts this file to run the real command.
-# That start runs the real command.
+# Safe Chain shim for one package manager, installed under each manager's name.
+#
+# The shim Safe Chain generates drops its own directory from PATH before it runs the command, so a
+# package script that starts another install skips Safe Chain. This one leaves PATH alone. Safe Chain
+# then finds this file again when it starts the real command, and that call runs the real command.
+# Copied into the target repo as scripts/safe-chain-shim.sh; setup-cloud-environment.sh installs it.
 
 # Trim trailing slashes. The result is in _rtrim_out.
 _rtrim_slashes() {
@@ -96,6 +97,6 @@ if command -v safe-chain >/dev/null 2>&1; then
 	exec safe-chain "$_cmd" "$@"
 fi
 
-# Do not run the real command without protection.
+# The generated shim warns and runs the real command here. Refuse instead: no unprotected install.
 printf 'error: safe-chain is not on PATH, so %s is blocked; run bash ./scripts/setup-cloud-environment.sh\n' "$_cmd" >&2
 exit 1

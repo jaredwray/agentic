@@ -8,7 +8,7 @@
 #
 # Fail closed: never install dependencies unless Safe Chain shims are on PATH.
 # uv and poetry must already be installed. This script does not fetch them.
-# Copied into the target repo as scripts/setup-cloud-environment.sh, with safe-chain-shim.sh beside it.
+# Copied into the target repo as scripts/setup-cloud-environment.sh, beside safe-chain-shim.sh.
 
 set -euo pipefail
 
@@ -565,11 +565,11 @@ require_corepack_project_spec() {
   fi
 }
 
-# The shims that setup-ci generates take their own directory off PATH before they start Safe Chain,
-# so a package manager started by an install script or a package.json script runs unprotected.
-# safe-chain-shim.sh keeps the directory on PATH. The generated python and python3 shims stay.
+# Replace the generated package-manager shims, which take their directory off PATH, so an install
+# started by a package script still goes through Safe Chain. python and python3 keep the wrapper
+# that setup-ci wrote.
 install_nested_shims() {
-  local target found=""
+  local target found=0
   for target in "${SAFE_CHAIN_SHIMS}"/*; do
     [[ -f "$target" ]] || continue
     case "${target##*/}" in
@@ -579,23 +579,18 @@ install_nested_shims() {
     chmod 755 "$target"
     found=1
   done
-  if [[ -z "$found" ]]; then
-    echo "error: safe-chain setup-ci created no shims in ${SAFE_CHAIN_SHIMS}" >&2
+  if [[ "$found" -ne 1 ]]; then
+    echo "error: Safe Chain did not create shims" >&2
     exit 1
   fi
 }
 
 main() {
-  local git_root requirements lockfile dir tool corepack_pnpm=""
+  local safe_chain git_root requirements lockfile dir tool corepack_pnpm=""
 
   if [[ -n "${CLAUDE_ENV_FILE:-}" ]]; then
     seed_blocking_shims
     persist_shim_path "$CLAUDE_ENV_FILE"
-  fi
-
-  if [[ ! -f "$SAFE_CHAIN_SHIM_TEMPLATE" ]]; then
-    echo "error: ${SAFE_CHAIN_SHIM_TEMPLATE} is missing; copy it from the defense-in-depth skill" >&2
-    exit 1
   fi
 
   if git_root=$(git rev-parse --show-toplevel 2>/dev/null); then
@@ -607,6 +602,12 @@ main() {
 
   if [[ ${#lockfiles[@]} -eq 0 && -z "$requirements" ]]; then
     echo "error: no pnpm-lock.yaml, uv.lock, poetry.lock, or requirements file found; refusing to install without a frozen lockfile" >&2
+    exit 1
+  fi
+
+  # Refuse before setup-ci replaces the blocking stubs with shims that let a nested install through.
+  if [[ ! -f "$SAFE_CHAIN_SHIM_TEMPLATE" ]]; then
+    echo "error: ${SAFE_CHAIN_SHIM_TEMPLATE} is missing" >&2
     exit 1
   fi
 
@@ -678,15 +679,17 @@ main() {
 
   export PATH="${SAFE_CHAIN_SHIMS}:${SAFE_CHAIN_BIN}:${PATH}"
 
-  # The installer exits before setup-ci when this version is already installed, and only warns when
-  # setup-ci fails. Run setup-ci here every time, so a retry replaces the stubs and a failure stops.
-  if ! command -v safe-chain >/dev/null; then
-    echo "error: the installer did not put safe-chain on PATH" >&2
+  # The installer exits early when this version is already installed, here or elsewhere on PATH, and
+  # then writes no shims. Run setup-ci every time so a retry replaces the blocking stubs.
+  if [[ -x "${SAFE_CHAIN_BIN}/safe-chain" ]]; then
+    safe_chain="${SAFE_CHAIN_BIN}/safe-chain"
+  elif ! safe_chain=$(type -P safe-chain); then
+    echo "error: safe-chain is not installed" >&2
     exit 1
   fi
   (
     cd /
-    safe-chain setup-ci
+    "$safe_chain" setup-ci
   )
   install_nested_shims
 
