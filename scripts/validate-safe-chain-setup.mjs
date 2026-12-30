@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const SKILL = join(ROOT, 'skills/security/defense-in-depth');
 const SCRIPT = join(SKILL, 'scripts/setup-cloud-environment.sh');
+const SHIM = join(SKILL, 'scripts/safe-chain-shim.sh');
 const DEVCONTAINER = join(SKILL, 'templates/.devcontainer/devcontainer.json');
 const ENVIRONMENT = join(SKILL, 'templates/.cursor/environment.json');
 const CLAUDE_SETTINGS = join(SKILL, 'templates/.claude/settings.json');
@@ -404,6 +405,14 @@ if (scriptSyntax.status !== 0) {
   err(`setup-cloud-environment.sh failed bash -n: ${scriptSyntax.stderr || scriptSyntax.stdout}`);
 }
 
+const shimSyntax = spawnSync('sh', ['-n', SHIM], { encoding: 'utf8' });
+if (shimSyntax.status !== 0) {
+  err(`safe-chain-shim.sh failed sh -n: ${shimSyntax.stderr || shimSyntax.stdout}`);
+}
+if (!/^\| `scripts\/safe-chain-shim\.sh` \| `scripts\/safe-chain-shim\.sh` \|$/m.test(reference)) {
+  err('reference.md must copy scripts/safe-chain-shim.sh beside the bootstrap, which fails without it');
+}
+
 const lockdown = readFileSync(join(SKILL, 'scripts/lockdown-repo.sh'), 'utf8');
 if (!/NEVER check this file into a target repo/.test(lockdown)) {
   err('lockdown-repo.sh must say it is never checked into a target repo');
@@ -713,6 +722,28 @@ function writeExec(dir, name, body) {
   writeFileSync(join(dir, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
 }
 
+// Shell for a fake installer. Like the real one, it can leave the shims to `safe-chain setup-ci`,
+// whose generated shims drop their directory from PATH. The fake Safe Chain runs the real command
+// with the PATH it was given, as Safe Chain does. No single quotes: callers quote it with them.
+const FAKE_SAFE_CHAIN = `mkdir -p "$HOME/.safe-chain/shims" "$HOME/.safe-chain/bin"
+cat > "$HOME/.safe-chain/bin/safe-chain" <<"SAFE_CHAIN"
+#!/bin/sh
+without_shims=\${PATH#"$HOME/.safe-chain/shims:"}
+if [ "$1" = setup-ci ]; then
+  for name in npm npx pnpm pnpx pip pip3 pipx uv uvx poetry pdm python python3; do
+    printf "%s\\n" "#!/bin/sh" \
+      "PATH=\\\${PATH#\\"\\$HOME/.safe-chain/shims:\\"} exec safe-chain $name \\"\\$@\\"" \
+      > "$HOME/.safe-chain/shims/$name"
+    chmod +x "$HOME/.safe-chain/shims/$name"
+  done
+  exit 0
+fi
+real=$(PATH=$without_shims command -v "$1") || exit 127
+shift
+exec "$real" "$@"
+SAFE_CHAIN
+chmod +x "$HOME/.safe-chain/bin/safe-chain"`;
+
 function runBootstrap({ home, cwd, pathDir, systemPath = '/usr/bin:/bin', extraEnv = {} }) {
   // The bootstrap reads package.json with node. Test PATHs hide the host node, so expose it
   // without exposing host pnpm, uv, or pipx that sit beside it.
@@ -755,7 +786,7 @@ if [ -f .nvmrc ]; then
   echo "installer ran in repo" >&2
   exit 3
 fi
-mkdir -p "$HOME/.safe-chain/shims" "$HOME/.safe-chain/bin"
+${FAKE_SAFE_CHAIN}
 exit 0' > "$out"`,
   );
   writeExec(bin, 'sha256sum', 'exit 0');
@@ -846,7 +877,7 @@ for a in "$@"; do
   prev=$a
 done
 printf '%s\\n' '#!/bin/sh
-mkdir -p "$HOME/.safe-chain/shims" "$HOME/.safe-chain/bin"
+${FAKE_SAFE_CHAIN}
 exit 0' > "$out"`,
   );
   writeExec(bin, 'sha256sum', 'exit 0');
@@ -920,9 +951,17 @@ try {
   writeFileSync(envFile, '# ~/.safe-chain/shims\nexport PATH="$HOME/.safe-chain/shims:$PATH"\n');
   const bin = join(claudeEnvDir, 'bin');
   mkdirSync(bin);
-  // A failed install must still leave Claude's later Bash commands shimmed.
-  writeExec(bin, 'pnpm', `if [ "$1" = install ]; then grep -Fqx '${want}' "$CLAUDE_ENV_FILE" || exit 3; fi\nexit 0`);
-  // Like safe-chain setup-ci, the fake installer replaces the bootstrap's blocking stubs.
+  // A failed install must still leave Claude's later Bash commands shimmed, and a package manager
+  // that a package script starts must find the shim again.
+  writeExec(
+    bin,
+    'pnpm',
+    `if [ "$1" = install ]; then
+  grep -Fqx '${want}' "$CLAUDE_ENV_FILE" || exit 3
+  [ "$(command -v pnpm)" = "$HOME/.safe-chain/shims/pnpm" ] || { echo "a nested pnpm skips Safe Chain" >&2; exit 4; }
+fi
+exit 0`,
+  );
   writeExec(
     bin,
     'curl',
@@ -933,8 +972,7 @@ for a in "$@"; do
   prev=$a
 done
 printf '%s\\n' '#!/bin/sh
-mkdir -p "$HOME/.safe-chain/shims" "$HOME/.safe-chain/bin"
-rm -f "$HOME/.safe-chain/shims/"*
+${FAKE_SAFE_CHAIN}
 exit 0' > "$out"`,
   );
   writeExec(bin, 'sha256sum', 'exit 0');
@@ -1057,7 +1095,7 @@ try {
   rmSync(claudeFailDir, { recursive: true, force: true });
 }
 
-// A curl stub whose "installer" only creates the Safe Chain directories, as setup-ci does.
+// A curl stub whose "installer" installs only the fake Safe Chain.
 function writeFakeInstaller(bin) {
   writeExec(
     bin,
@@ -1069,7 +1107,7 @@ for a in "$@"; do
   prev=$a
 done
 printf '%s\\n' '#!/bin/sh
-mkdir -p "$HOME/.safe-chain/shims" "$HOME/.safe-chain/bin"
+${FAKE_SAFE_CHAIN}
 exit 0' > "$out"`,
   );
   writeExec(bin, 'sha256sum', 'exit 0');
@@ -1079,7 +1117,7 @@ exit 0' > "$out"`,
 // on a tool being absent: /usr/bin on a developer machine or a CI image may have pnpm, pipx or uv.
 function writeSystemTools(dir) {
   mkdirSync(dir, { recursive: true });
-  for (const tool of ['bash', 'sh', 'env', 'cat', 'mktemp', 'rm', 'dirname', 'mkdir', 'grep', 'chmod', 'git']) {
+  for (const tool of ['bash', 'sh', 'env', 'cat', 'mktemp', 'rm', 'dirname', 'mkdir', 'grep', 'chmod', 'cp', 'git']) {
     const found = spawnSync('sh', ['-c', `command -v ${tool}`], { encoding: 'utf8' }).stdout.trim();
     if (!found) {
       err(`validate-safe-chain-setup needs ${tool} on PATH`);
@@ -1150,7 +1188,7 @@ for a in "$@"; do
   prev=$a
 done
 printf '%s\\n' '#!/bin/sh
-mkdir -p "$HOME/.safe-chain/shims" "$HOME/.safe-chain/bin"
+${FAKE_SAFE_CHAIN}
 exit 0' > "$out"`,
     );
     writeExec(bin, 'sha256sum', 'exit 0');
