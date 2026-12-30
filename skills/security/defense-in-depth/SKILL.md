@@ -169,8 +169,8 @@ Run on the first invocation and on every resume (`continue`, `next`, `next defen
        Never hardcode a username and never guess from the repo owner login. If the user already
        named owners in this conversation, use those and do not re-ask.
      - Safe Chain: copy
-       [`./scripts/setup-cloud-environment.sh`](./scripts/setup-cloud-environment.sh) and the files
-       in `templates/` per [reference.md § 2](./reference.md#2-codeowners-and-cloud-bootstrap)
+       [`./scripts/setup-cloud-environment.sh`](./scripts/setup-cloud-environment.sh),
+       [`./scripts/safe-chain-shim.sh`](./scripts/safe-chain-shim.sh), and the files in `templates/` per [reference.md § 2](./reference.md#2-codeowners-and-cloud-bootstrap)
        (merge existing `.devcontainer` / `.cursor` / `.claude` config, `CLAUDE.md`, and `.gitignore`
        so `.claude/settings.json` and `.claude/hooks/` stay tracked; never overwrite existing
        config). Skip when the repo has no Node (pnpm) or Python root. Branch

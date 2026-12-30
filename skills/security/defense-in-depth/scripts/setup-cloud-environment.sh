@@ -8,15 +8,16 @@
 #
 # Fail closed: never install dependencies unless Safe Chain shims are on PATH.
 # uv and poetry must already be installed. This script does not fetch them.
-# Copied into the target repo as scripts/setup-cloud-environment.sh.
+# Copied into the target repo as scripts/setup-cloud-environment.sh, beside safe-chain-shim.sh.
 
 set -euo pipefail
 
-export SAFE_CHAIN_VERSION="1.5.15"
-SAFE_CHAIN_INSTALLER_SHA256="de0565e3d6346407a604e84e639e95fea8758748063da2216bbfdca5feda5dd2"
+export SAFE_CHAIN_VERSION="1.5.20"
+SAFE_CHAIN_INSTALLER_SHA256="0ad25efe15d1fa56105157a454d647223e78eb0c53d1f85e3d10afcd722e7bfd"
 SAFE_CHAIN_INSTALLER_URL="https://github.com/AikidoSec/safe-chain/releases/download/${SAFE_CHAIN_VERSION}/install-safe-chain.sh"
 SAFE_CHAIN_SHIMS="${HOME}/.safe-chain/shims"
 SAFE_CHAIN_BIN="${HOME}/.safe-chain/bin"
+SAFE_CHAIN_SHIM_TEMPLATE="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/safe-chain-shim.sh"
 lockfiles=()
 
 persist_shim_path() {
@@ -564,8 +565,32 @@ require_corepack_project_spec() {
   fi
 }
 
+# Replace the generated package-manager shims, which take their directory off PATH, so an install
+# started by a package script still goes through Safe Chain. python and python3 keep the wrapper
+# that setup-ci wrote.
+install_nested_shims() {
+  local target found=0
+  if [[ ! -f "$SAFE_CHAIN_SHIM_TEMPLATE" ]]; then
+    echo "error: ${SAFE_CHAIN_SHIM_TEMPLATE} is missing" >&2
+    exit 1
+  fi
+  for target in "${SAFE_CHAIN_SHIMS}"/*; do
+    [[ -f "$target" ]] || continue
+    case "${target##*/}" in
+      python|python3) continue ;;
+    esac
+    cp "$SAFE_CHAIN_SHIM_TEMPLATE" "$target"
+    chmod 755 "$target"
+    found=1
+  done
+  if [[ "$found" -ne 1 ]]; then
+    echo "error: Safe Chain did not create shims" >&2
+    exit 1
+  fi
+}
+
 main() {
-  local git_root requirements lockfile dir tool corepack_pnpm=""
+  local safe_chain git_root requirements lockfile dir tool corepack_pnpm=""
 
   if [[ -n "${CLAUDE_ENV_FILE:-}" ]]; then
     seed_blocking_shims
@@ -651,6 +676,20 @@ main() {
   )
 
   export PATH="${SAFE_CHAIN_SHIMS}:${SAFE_CHAIN_BIN}:${PATH}"
+
+  # The installer exits early when this version is already installed, here or elsewhere on PATH, and
+  # then writes no shims. Run setup-ci every time so a retry replaces the blocking stubs.
+  if [[ -x "${SAFE_CHAIN_BIN}/safe-chain" ]]; then
+    safe_chain="${SAFE_CHAIN_BIN}/safe-chain"
+  elif ! safe_chain=$(type -P safe-chain); then
+    echo "error: safe-chain is not installed" >&2
+    exit 1
+  fi
+  (
+    cd /
+    "$safe_chain" setup-ci
+  )
+  install_nested_shims
 
   persist_shim_path "${HOME}/.profile"
   persist_shim_path "${HOME}/.bashrc"
