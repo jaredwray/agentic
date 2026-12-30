@@ -155,7 +155,9 @@ never writes that file.
 File PR (`chore/defense-safe-chain-cloud`). Applies when the repo has a Node (pnpm) or Python root —
 the ecosystems Safe Chain shims. Skip it otherwise; each rules file's **Install protection** section
 says whether the bootstrap covers it. Copy the bundled [`./scripts/setup-cloud-environment.sh`](./scripts/setup-cloud-environment.sh) to the
-target's `scripts/setup-cloud-environment.sh`, and copy from this skill's `templates/`:
+target's `scripts/setup-cloud-environment.sh` and
+[`./scripts/safe-chain-shim.sh`](./scripts/safe-chain-shim.sh) beside it, and copy from this skill's
+`templates/`:
 
 | Source | Target path |
 | --- | --- |
@@ -166,6 +168,7 @@ target's `scripts/setup-cloud-environment.sh`, and copy from this skill's `templ
 | `templates/AGENTS.md` | `AGENTS.md` (section only — see merge rules) |
 | `@AGENTS.md` (one line) | `CLAUDE.md` (import only — see merge rules) |
 | `scripts/setup-cloud-environment.sh` | `scripts/setup-cloud-environment.sh` |
+| `scripts/safe-chain-shim.sh` | `scripts/safe-chain-shim.sh` |
 
 The bootstrap installs [Aikido Safe Chain](https://github.com/AikidoSec/safe-chain) from a **pinned**
 release, verifies the official installer SHA-256, runs `--ci` so the npm and Python package managers
@@ -174,7 +177,12 @@ runs the frozen install of every tracked lockfile, in that lockfile's directory:
 `pnpm install --frozen-lockfile` for `pnpm-lock.yaml`, `uv sync --locked` for `uv.lock`, and
 `poetry sync` for `poetry.lock`. A root with only requirements files gets the shims and no install.
 It fails closed — no lockfile or requirements file, no run; no unprotected install; no `latest`
-installer. Bump the version and digest in the bundled script the same way Socket Firewall's
+installer. The script calls `safe-chain setup-ci` on every run, because the installer skips it when
+that version is already installed. It then replaces each generated shim except `python` and `python3`
+with `safe-chain-shim.sh`. The generated shims take their own directory off `PATH`, so a package
+manager that an install script or a `package.json` script starts would run without Safe Chain; the
+replacement keeps that directory on `PATH`. The script fails closed when `safe-chain-shim.sh` is not
+beside it. Bump the version and digest in the bundled script the same way Socket Firewall's
 `firewall-version` is bumped; do not fetch "latest" when applying.
 
 Greenfield templates: Codespaces uses a **digest-pinned**
@@ -257,6 +265,7 @@ Merge — never blindly overwrite:
 | File | Missing | Already present |
 | --- | --- | --- |
 | `scripts/setup-cloud-environment.sh` | Copy from the skill | Replace with the skill's script (this is the security control) |
+| `scripts/safe-chain-shim.sh` | Copy from the skill | Replace with the skill's script (this is the security control) |
 | `.claude/hooks/session-start.sh` | Copy from the skill | Replace with the skill's script (this is the security control) |
 | `.devcontainer/devcontainer.json` | Write the template | Keep existing keys, image, and Dockerfile. Set or chain `postCreateCommand` with the same-shell pattern above so the bootstrap runs and later installs stay shimmed. Detect GitHub CLI / Docker by feature id, ignoring the tag (`github-cli`, `docker-in-docker`, `docker-outside-of-docker`, `docker-from-docker`). If no GitHub CLI feature is present, add `github-cli:1`. If no Docker feature is present, add `docker-in-docker:4` with `"moby": false`. Do not add a second copy of either. Do not add a Dockerfile. Do not replace an existing image with the template image — pinning that image is the next item. |
 | `.cursor/environment.json` | Write `{ "install": "bash ./scripts/setup-cloud-environment.sh" }` | Keep other keys; if `install` exists, prepend the same-shell pattern above unless it already runs the script. Do not add `build` or a Dockerfile. |
@@ -269,11 +278,12 @@ Stop and report if `devcontainer.json`, `environment.json`, or `.claude/settings
 JSON. A leftover catalog line about PMG / VM-egress filtering is dropped in this PR (list it in the
 body).
 
-Reconcile Safe Chain as done when the bootstrap script is present, the Dev Container and Cursor
+Reconcile Safe Chain as done when `scripts/setup-cloud-environment.sh` and
+`scripts/safe-chain-shim.sh` match the skill's copies, the Dev Container and Cursor
 configs invoke it, `.claude/hooks/session-start.sh` matches the template, `.claude/settings.json`
 runs that hook with timeout 600, `.gitignore` does not ignore `.claude/settings.json` or
 `.claude/hooks/`, `CLAUDE.md` imports `@AGENTS.md`, and every template section in `AGENTS.md` is
-current or locally edited — a repo hardened before the hook script, the timeout, the stderr
+current or locally edited — a repo hardened before the shim, the hook script, the timeout, the stderr
 redirect, the gitignore exceptions, or a template section existed is not done until they are added,
 and a stale section is not done until it is replaced. Image digest pinning is the next item — a
 greenfield copy of the template already satisfies it.

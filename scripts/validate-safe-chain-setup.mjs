@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const SKILL = join(ROOT, 'skills/security/defense-in-depth');
 const SCRIPT = join(SKILL, 'scripts/setup-cloud-environment.sh');
+const SHIM = join(SKILL, 'scripts/safe-chain-shim.sh');
 const DEVCONTAINER = join(SKILL, 'templates/.devcontainer/devcontainer.json');
 const ENVIRONMENT = join(SKILL, 'templates/.cursor/environment.json');
 const CLAUDE_SETTINGS = join(SKILL, 'templates/.claude/settings.json');
@@ -300,6 +301,9 @@ if (!/Never copy or commit/.test(reference) || !/admin runs it last/.test(refere
 if (!reference.includes(BOOTSTRAP)) {
   err(`reference.md must invoke the bootstrap with ${BOOTSTRAP}`);
 }
+if (!reference.includes('| `scripts/safe-chain-shim.sh` | `scripts/safe-chain-shim.sh` |')) {
+  err('reference.md must copy safe-chain-shim.sh with the bootstrap, which stops without it');
+}
 if (!reference.includes('CLAUDE_CODE_REMOTE') || !reference.includes('CLAUDE_ENV_FILE')) {
   err('reference.md must gate the Claude Code hook on CLAUDE_CODE_REMOTE and persist shims via CLAUDE_ENV_FILE');
 }
@@ -402,6 +406,11 @@ if (/curl[^\n]*\|\s*sh/.test(script)) {
 const scriptSyntax = spawnSync('bash', ['-n', SCRIPT], { encoding: 'utf8' });
 if (scriptSyntax.status !== 0) {
   err(`setup-cloud-environment.sh failed bash -n: ${scriptSyntax.stderr || scriptSyntax.stdout}`);
+}
+
+const shimSyntax = spawnSync('sh', ['-n', SHIM], { encoding: 'utf8' });
+if (shimSyntax.status !== 0) {
+  err(`safe-chain-shim.sh failed sh -n: ${shimSyntax.stderr || shimSyntax.stdout}`);
 }
 
 const lockdown = readFileSync(join(SKILL, 'scripts/lockdown-repo.sh'), 'utf8');
@@ -741,24 +750,7 @@ try {
   const bin = join(nvmDir, 'bin');
   mkdirSync(bin);
   writeExec(bin, 'pnpm', 'exit 0');
-  writeExec(
-    bin,
-    'curl',
-    `out=""
-prev=""
-for a in "$@"; do
-  if [ "$prev" = "-o" ]; then out=$a; fi
-  prev=$a
-done
-printf '%s\\n' '#!/bin/sh
-if [ -f .nvmrc ]; then
-  echo "installer ran in repo" >&2
-  exit 3
-fi
-mkdir -p "$HOME/.safe-chain/shims" "$HOME/.safe-chain/bin"
-exit 0' > "$out"`,
-  );
-  writeExec(bin, 'sha256sum', 'exit 0');
+  writeFakeInstaller(bin, 'if [ -f .nvmrc ]; then echo "installer ran in repo" >&2; exit 3; fi');
   const result = runBootstrap({
     home,
     cwd: nvmDir,
@@ -836,20 +828,7 @@ try {
   writeFileSync(log, '');
   writeExec(bin, 'pnpm', 'exit 0');
   writeExec(bin, 'corepack', `printf '%s\\n' "$*" >> '${log.replace(/'/g, `'\\''`)}'; exit 1`);
-  writeExec(
-    bin,
-    'curl',
-    `out=""
-prev=""
-for a in "$@"; do
-  if [ "$prev" = "-o" ]; then out=$a; fi
-  prev=$a
-done
-printf '%s\\n' '#!/bin/sh
-mkdir -p "$HOME/.safe-chain/shims" "$HOME/.safe-chain/bin"
-exit 0' > "$out"`,
-  );
-  writeExec(bin, 'sha256sum', 'exit 0');
+  writeFakeInstaller(bin);
   const result = runBootstrap({ home, cwd: skipCorepackDir, pathDir: bin });
   const out = `${result.stderr}${result.stdout}`;
   if (result.status !== 0) {
@@ -868,6 +847,7 @@ try {
   mkdirSync(join(project, 'scripts'), { recursive: true });
   mkdirSync(join(project, '.claude/hooks'), { recursive: true });
   writeFileSync(join(project, 'scripts/setup-cloud-environment.sh'), readFileSync(SCRIPT));
+  writeFileSync(join(project, 'scripts/safe-chain-shim.sh'), readFileSync(SHIM));
   writeFileSync(join(project, '.claude/hooks/session-start.sh'), readFileSync(CLAUDE_HOOK_SCRIPT));
   const envFile = join(claudeHookDir, 'claude-env.sh');
   const runHook = (extraEnv) =>
@@ -922,22 +902,7 @@ try {
   mkdirSync(bin);
   // A failed install must still leave Claude's later Bash commands shimmed.
   writeExec(bin, 'pnpm', `if [ "$1" = install ]; then grep -Fqx '${want}' "$CLAUDE_ENV_FILE" || exit 3; fi\nexit 0`);
-  // Like safe-chain setup-ci, the fake installer replaces the bootstrap's blocking stubs.
-  writeExec(
-    bin,
-    'curl',
-    `out=""
-prev=""
-for a in "$@"; do
-  if [ "$prev" = "-o" ]; then out=$a; fi
-  prev=$a
-done
-printf '%s\\n' '#!/bin/sh
-mkdir -p "$HOME/.safe-chain/shims" "$HOME/.safe-chain/bin"
-rm -f "$HOME/.safe-chain/shims/"*
-exit 0' > "$out"`,
-  );
-  writeExec(bin, 'sha256sum', 'exit 0');
+  writeFakeInstaller(bin);
   for (const attempt of ['first', 'repeat']) {
     const result = runBootstrap({ home, cwd: claudeEnvDir, pathDir: bin, extraEnv: { CLAUDE_ENV_FILE: envFile } });
     if (result.status !== 0) {
@@ -1057,21 +1022,29 @@ try {
   rmSync(claudeFailDir, { recursive: true, force: true });
 }
 
-// A curl stub whose "installer" only creates the Safe Chain directories, as setup-ci does.
-function writeFakeInstaller(bin) {
+// Fakes for the download. The "installer" puts a safe-chain on PATH whose setup-ci creates shims and
+// which runs any other command from outside the shim directory, as the real one does.
+function writeFakeInstaller(bin, before = ':') {
   writeExec(
     bin,
-    'curl',
-    `out=""
-prev=""
-for a in "$@"; do
-  if [ "$prev" = "-o" ]; then out=$a; fi
-  prev=$a
-done
-printf '%s\\n' '#!/bin/sh
-mkdir -p "$HOME/.safe-chain/shims" "$HOME/.safe-chain/bin"
-exit 0' > "$out"`,
+    'fake-safe-chain',
+    `shims="$HOME/.safe-chain/shims"
+if [ "$1" = setup-ci ]; then
+  for name in npm npx pnpm pnpx pip uv poetry; do : > "$shims/$name"; done
+  exit 0
+fi
+PATH=\${PATH#"$shims:"}
+export PATH
+exec "$@"`,
   );
+  writeExec(
+    bin,
+    'fake-installer',
+    `${before}
+mkdir -p "$HOME/.safe-chain/shims" "$HOME/.safe-chain/bin"
+cp '${bin}/fake-safe-chain' "$HOME/.safe-chain/bin/safe-chain"`,
+  );
+  writeExec(bin, 'curl', `while [ "$1" != "-o" ]; do shift; done\ncp '${bin}/fake-installer' "$2"`);
   writeExec(bin, 'sha256sum', 'exit 0');
 }
 
@@ -1079,7 +1052,7 @@ exit 0' > "$out"`,
 // on a tool being absent: /usr/bin on a developer machine or a CI image may have pnpm, pipx or uv.
 function writeSystemTools(dir) {
   mkdirSync(dir, { recursive: true });
-  for (const tool of ['bash', 'sh', 'env', 'cat', 'mktemp', 'rm', 'dirname', 'mkdir', 'grep', 'chmod', 'git']) {
+  for (const tool of ['bash', 'sh', 'env', 'cat', 'mktemp', 'rm', 'dirname', 'mkdir', 'grep', 'chmod', 'cp', 'git']) {
     const found = spawnSync('sh', ['-c', `command -v ${tool}`], { encoding: 'utf8' }).stdout.trim();
     if (!found) {
       err(`validate-safe-chain-setup needs ${tool} on PATH`);
