@@ -570,10 +570,6 @@ require_corepack_project_spec() {
 # that setup-ci wrote.
 install_nested_shims() {
   local target found=0
-  if [[ ! -f "$SAFE_CHAIN_SHIM_TEMPLATE" ]]; then
-    echo "error: ${SAFE_CHAIN_SHIM_TEMPLATE} is missing" >&2
-    exit 1
-  fi
   for target in "${SAFE_CHAIN_SHIMS}"/*; do
     [[ -f "$target" ]] || continue
     case "${target##*/}" in
@@ -606,6 +602,12 @@ main() {
 
   if [[ ${#lockfiles[@]} -eq 0 && -z "$requirements" ]]; then
     echo "error: no pnpm-lock.yaml, uv.lock, poetry.lock, or requirements file found; refusing to install without a frozen lockfile" >&2
+    exit 1
+  fi
+
+  # Refuse before setup-ci replaces the blocking stubs with shims that let a nested install through.
+  if [[ ! -f "$SAFE_CHAIN_SHIM_TEMPLATE" ]]; then
+    echo "error: ${SAFE_CHAIN_SHIM_TEMPLATE} is missing" >&2
     exit 1
   fi
 

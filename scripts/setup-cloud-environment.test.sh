@@ -565,4 +565,42 @@ git -C "$nested" add -A
     || fail "every pnpm lockfile has a pin, so Corepack may be enabled"
 )
 
+# --- Safe Chain shims -------------------------------------------------------
+
+# Without safe-chain-shim.sh beside it, the bootstrap must stop while the blocking stubs are still
+# in place. The shims that setup-ci generates let a nested install through.
+box="$tmp/box"
+box_shims="$box/home/.safe-chain/shims"
+mkdir -p "$box/repo" "$box/scripts"
+: > "$box/repo/pnpm-lock.yaml"
+cp "$root/skills/security/defense-in-depth/scripts/setup-cloud-environment.sh" "$box/scripts/"
+write_exec "$box/bin/pnpm" '#!/bin/sh
+echo "real pnpm $*" >> "$LOG"'
+write_exec "$box/bin/curl" '#!/bin/sh
+echo curl >> "$LOG"
+exit 22'
+: > "$box/log"
+if (
+  cd "$box/repo"
+  env -i HOME="$box/home" LOG="$box/log" CLAUDE_ENV_FILE="$box/env" PATH="$box/bin:/usr/bin:/bin" \
+    bash "$box/scripts/setup-cloud-environment.sh"
+) > "$box/out" 2>&1; then
+  fail "the bootstrap ran without safe-chain-shim.sh beside it"
+fi
+grep -q 'safe-chain-shim.sh is missing' "$box/out" || fail "missing shim: $(cat "$box/out")"
+[[ ! -s "$box/log" ]] || fail "a missing shim did not stop the bootstrap before the download"
+grep -q 'Safe Chain is not set up' "$box_shims/pnpm" || fail "a missing shim left no blocking stub"
+
+# Safe Chain finds the real command through the same PATH, so the shim must not send it back.
+# A copy of bash with that name is the parent process here. The CPU limit stops an endless loop.
+cp "$root/skills/security/defense-in-depth/scripts/safe-chain-shim.sh" "$box_shims/pnpm"
+mkdir -p "$box/parent"
+cp "$(command -v bash)" "$box/parent/safe-chain"
+(
+  ulimit -t 5
+  LOG="$box/log" PATH="$box_shims:$box/parent:$box/bin:/usr/bin:/bin" \
+    safe-chain -c 'pnpm add x; exit $?'
+) || fail "the shim did not run the real pnpm for Safe Chain"
+grep -qx 'real pnpm add x' "$box/log" || fail "wrong command for Safe Chain: $(cat "$box/log")"
+
 printf 'ok: setup-cloud-environment helpers\n'

@@ -277,9 +277,8 @@ Stop and report if `devcontainer.json`, `environment.json`, or `.claude/settings
 JSON. A leftover catalog line about PMG / VM-egress filtering is dropped in this PR (list it in the
 body).
 
-Reconcile Safe Chain as done when the bootstrap script and `scripts/safe-chain-shim.sh` are present,
-the Dev Container and Cursor
-configs invoke it, `.claude/hooks/session-start.sh` matches the template, `.claude/settings.json`
+Reconcile Safe Chain as done when the bootstrap script and `scripts/safe-chain-shim.sh` match the
+skill's copies, the Dev Container and Cursor configs invoke it, `.claude/hooks/session-start.sh` matches the template, `.claude/settings.json`
 runs that hook with timeout 600, `.gitignore` does not ignore `.claude/settings.json` or
 `.claude/hooks/`, `CLAUDE.md` imports `@AGENTS.md`, and every template section in `AGENTS.md` is
 current or locally edited — a repo hardened before the nested-install shim, the hook script, the timeout, the stderr
