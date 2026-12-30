@@ -946,7 +946,7 @@ try {
   writeFileSync(join(claudeEnvDir, 'package.json'), JSON.stringify({ name: 'x' }));
   const want = `export PATH="${home}/.safe-chain/shims:${home}/.safe-chain/bin:$PATH"`;
   // Lines that only mention the shims must not count: without ~/.safe-chain/bin on PATH the
-  // shims fall back to the unprotected package manager.
+  // shims cannot reach Safe Chain.
   const envFile = join(claudeEnvDir, 'claude-env.sh');
   writeFileSync(envFile, '# ~/.safe-chain/shims\nexport PATH="$HOME/.safe-chain/shims:$PATH"\n');
   const bin = join(claudeEnvDir, 'bin');
@@ -981,6 +981,14 @@ exit 0' > "$out"`,
     if (result.status !== 0) {
       err(`setup-cloud-environment.sh must write CLAUDE_ENV_FILE before pnpm install (${attempt} run got ${result.status}: ${result.stderr || result.stdout})`);
     }
+  }
+  // Without ~/.safe-chain/bin on PATH the shim cannot reach Safe Chain. It must not run the real pnpm.
+  const unprotected = spawnSync('sh', ['-c', 'pnpm --version'], {
+    encoding: 'utf8',
+    env: { PATH: `${home}/.safe-chain/shims:${bin}:/usr/bin:/bin`, HOME: home, LANG: 'C' },
+  });
+  if (unprotected.status === 0 || !/safe-chain is not on PATH/.test(unprotected.stderr)) {
+    err(`safe-chain-shim.sh must refuse to run without Safe Chain (got ${unprotected.status}: ${unprotected.stdout}${unprotected.stderr})`);
   }
   const written = existsSync(envFile) ? readFileSync(envFile, 'utf8') : '';
   if (written.split(want).length - 1 !== 1) {

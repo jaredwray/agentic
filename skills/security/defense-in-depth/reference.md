@@ -180,8 +180,9 @@ installer. Bump the version and digest in the bundled script the same way Socket
 
 Safe Chain's generated shims take their own directory off `PATH` before they run the command, so a
 package script that starts another install would skip Safe Chain. After `setup-ci`, the bootstrap
-replaces each package-manager shim with `scripts/safe-chain-shim.sh`, which leaves `PATH` alone, and
-fails if that file is missing. `python` and `python3` keep the generated wrapper.
+replaces each package-manager shim with `scripts/safe-chain-shim.sh`, and fails if that file is
+missing. It leaves `PATH` alone, and it refuses to run the command when `safe-chain` is not on
+`PATH`, where a generated shim warns and runs it unprotected. `python` and `python3` keep the generated wrapper.
 
 Greenfield templates: Codespaces uses a **digest-pinned**
 `mcr.microsoft.com/devcontainers/javascript-node:<version>-<variant>@sha256:<digest>` image (no

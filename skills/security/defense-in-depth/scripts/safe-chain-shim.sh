@@ -97,10 +97,6 @@ if command -v safe-chain >/dev/null 2>&1; then
 	exec safe-chain "$_cmd" "$@"
 fi
 
-printf 'Warning: safe-chain is not available. %s will run without it.\n' "$_cmd" >&2
-original_cmd=$(real_command "$_cmd")
-if [ -n "$original_cmd" ]; then
-	exec "$original_cmd" "$@"
-fi
-printf 'Error: Could not find original %s\n' "$_cmd" >&2
+# The generated shim warns and runs the real command here. Refuse instead: no unprotected install.
+printf 'error: safe-chain is not on PATH, so %s is blocked; run bash ./scripts/setup-cloud-environment.sh\n' "$_cmd" >&2
 exit 1
