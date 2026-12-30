@@ -181,7 +181,8 @@ installer. The script calls `safe-chain setup-ci` on every run, because the inst
 that version is already installed. It then replaces each generated shim except `python` and `python3`
 with `safe-chain-shim.sh`. The generated shims take their own directory off `PATH`, so a package
 manager that an install script or a `package.json` script starts would run without Safe Chain; the
-replacement keeps that directory on `PATH`. The script fails closed when `safe-chain-shim.sh` is not
+replacement keeps that directory on `PATH`, and it blocks the command when `safe-chain` is not on
+`PATH`, where a generated shim warns and runs it unprotected. The script fails closed when `safe-chain-shim.sh` is not
 beside it. Bump the version and digest in the bundled script the same way Socket Firewall's
 `firewall-version` is bumped; do not fetch "latest" when applying.
 

@@ -895,7 +895,7 @@ try {
   writeFileSync(join(claudeEnvDir, 'package.json'), JSON.stringify({ name: 'x' }));
   const want = `export PATH="${home}/.safe-chain/shims:${home}/.safe-chain/bin:$PATH"`;
   // Lines that only mention the shims must not count: without ~/.safe-chain/bin on PATH the
-  // shims fall back to the unprotected package manager.
+  // shims cannot reach Safe Chain.
   const envFile = join(claudeEnvDir, 'claude-env.sh');
   writeFileSync(envFile, '# ~/.safe-chain/shims\nexport PATH="$HOME/.safe-chain/shims:$PATH"\n');
   const bin = join(claudeEnvDir, 'bin');

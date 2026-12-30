@@ -637,4 +637,12 @@ cp "$(command -v bash)" "$box/parent/safe-chain"
 ) || fail "the shim did not run the real pnpm for Safe Chain"
 grep -qx 'unprotected pnpm add x' "$box/log" || fail "wrong command for Safe Chain: $(cat "$box/log")"
 
+# Without safe-chain on PATH, the shim must not run the real command.
+: > "$box/log"
+if LOG="$box/log" PATH="$box_shims:$box/real:/usr/bin:/bin" pnpm add x 2> "$box/out"; then
+  fail "the shim passed without safe-chain on PATH"
+fi
+grep -q 'safe-chain is not on PATH, so pnpm is blocked' "$box/out" || fail "no block message: $(cat "$box/out")"
+[[ ! -s "$box/log" ]] || fail "the shim ran the real pnpm without safe-chain"
+
 printf 'ok: setup-cloud-environment helpers\n'
